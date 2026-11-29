@@ -1,18 +1,27 @@
 # ModelFabric
 
-ModelFabric is a local computer vision studio for Windows. Use the browser to define a task, inspect images and video, annotate a dataset, train a classifier or detector and export a verified model with an evaluation report.
+ModelFabric is a local computer vision studio for Windows. Use its browser interface to annotate images, train a PyTorch model on your own data, inspect mistakes and export a model verified with ONNX Runtime. Images and training runs stay on your computer.
+
+| What should the model tell you? | Project type | Starter model |
+| --- | --- | --- |
+| “Does this bearing have a crack?” Choose one label for the whole image. | Image classification | ResNet-18 |
+| “Where are the cracks?” Draw a bounding box around each defect. | Object detection | Faster R-CNN ResNet-50 FPN |
 
 ## Start the studio
 
-Install 64-bit Python 3.13, Node.js 22.12 or later with npm, and FFmpeg with ffprobe on your PATH. In PowerShell, run this command from the project directory:
+Install Git, 64-bit Python 3.13, Node.js 22.12 or later with npm, and FFmpeg with ffprobe on your PATH. For a first CPU run, open PowerShell and run the following commands.
 
 ```powershell
-.\Start-ModelFabric.ps1
+git clone https://github.com/IYurij/ModelFabric.git
+cd ModelFabric
+.\Start-ModelFabric.ps1 -CpuOnly
 ```
 
 Open **http://127.0.0.1:8790**. Use `-Port 8791` for a different port. If the local PowerShell execution policy blocks the script, run `powershell -ExecutionPolicy Bypass -File .\Start-ModelFabric.ps1` for that process.
 
-The launcher creates a virtual environment, installs pinned dependencies and builds the interface. On NVIDIA systems it selects PyTorch with CUDA 12.8. Use `-CpuOnly` to install the CPU build, or select CPU for an individual experiment. Initial setup and the first pretrained-weight download need an internet connection. Subsequent launches reuse the dependencies and cached weights.
+The launcher creates a virtual environment, installs pinned dependencies and builds the interface. To train on a compatible NVIDIA GPU, launch with `.\Start-ModelFabric.ps1`. The launcher selects PyTorch with CUDA 12.8 when it finds `nvidia-smi`. Initial setup and the first pretrained-weight download need an internet connection. Use the same launch command on subsequent runs to reuse the installed dependencies and cached weights.
+
+The bearing examples are generated locally. Training downloads the starter weights from Torchvision. Those weights can have terms specific to their training datasets. [Torchvision model and weight documentation](https://docs.pytorch.org/vision/stable/models.html#general-information-on-pre-trained-weights)
 
 ## Try annotation
 
@@ -50,3 +59,7 @@ Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. De
 For an observed first-session check, give a new user their own labeled or labelable images and two tasks, without explaining the controls: “Train a model for your images” and “Show me one prediction the model got wrong.” Then ask “How many images was that result based on?” If the model made no observed errors, ask the participant to show how they determined that. Record where the participant needed help; automated acceptance checks cover the software workflow only.
 
 After setup, run `.\.venv\Scripts\python tests\acceptance.py`. The check creates separate synthetic datasets under `.verify`, trains both models and verifies their exported archives. You can inspect the saved reports and models afterwards.
+
+## License
+
+ModelFabric is licensed under the [Apache License, Version 2.0](LICENSE). Third-party libraries and pretrained weights are subject to their respective terms.
