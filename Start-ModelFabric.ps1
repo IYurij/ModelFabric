@@ -18,11 +18,12 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
     Invoke-Checked 'python' @('-m','venv','.venv')
 }
 $variant = if ($CpuOnly -or -not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { 'cpu' } else { 'cu128' }
-$dependencyHash = (Get-FileHash 'requirements.lock').Hash + $variant
+$dependencyHash = (Get-FileHash 'requirements.txt').Hash + $variant
 $pythonStamp = Join-Path $PSScriptRoot '.venv\fabric-dependencies.txt'
 if ((Get-Content -LiteralPath $pythonStamp -ErrorAction SilentlyContinue) -ne $dependencyHash) {
-    Invoke-Checked $pythonExe @('-m','pip','install',"torch==2.8.0+$variant","torchvision==0.23.0+$variant",'--index-url',"https://download.pytorch.org/whl/$variant")
-    Invoke-Checked $pythonExe @('-m','pip','install','-r','requirements.lock')
+    $torchWheels = @(Get-Content 'requirements.txt' | Where-Object { $_ -match '^(torch|torchvision)==' } | ForEach-Object { "$_+$variant" })
+    Invoke-Checked $pythonExe (@('-m','pip','install','--no-deps','--index-url',"https://download.pytorch.org/whl/$variant") + $torchWheels)
+    Invoke-Checked $pythonExe @('-m','pip','install','-r','requirements.txt')
     Invoke-Checked $pythonExe @('-m','pip','check')
     Set-Content -LiteralPath $pythonStamp -Value $dependencyHash
 }
