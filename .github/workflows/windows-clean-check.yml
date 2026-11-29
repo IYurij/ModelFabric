@@ -1,0 +1,77 @@
+name: Verify ModelFabric on fresh Windows
+on:
+  push:
+    branches: [verify/windows-clean-install]
+permissions:
+  contents: read
+jobs:
+  clean-install:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      PIP_NO_CACHE_DIR: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prepare and verify prerequisites
+        shell: pwsh
+        run: |
+          if (!(Get-Command ffmpeg,ffprobe -ErrorAction SilentlyContinue) -or !(Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress
+            if ($LASTEXITCODE) { throw "FFmpeg installation failed" }
+          }
+          git --version
+          python --version
+          node --version
+          npm.cmd --version
+          ffmpeg -version
+          ffprobe -version
+          foreach ($path in '.venv','node_modules','workspace','dist') {
+            if (Test-Path $path) { throw "Expected a clean checkout, found $path" }
+          }
+      - name: Launch using the README and exercise both example projects
+        shell: pwsh
+        run: |
+          $env:npm_config_cache = Join-Path $env:RUNNER_TEMP 'empty-npm-cache'
+          $job = Start-Job -ArgumentList $PWD.Path -ScriptBlock {
+            param($repo)
+            Set-Location -LiteralPath $repo
+            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-ModelFabric.ps1 -CpuOnly
+            if ($LASTEXITCODE) { throw "Launcher exited with $LASTEXITCODE" }
+          }
+          try {
+            $url = 'http://127.0.0.1:8790'
+            $deadline = (Get-Date).AddMinutes(20)
+            do {
+              Receive-Job $job
+              if ($job.State -ne 'Running') { throw "Launcher stopped before serving HTTP" }
+              try { $page = Invoke-WebRequest $url -TimeoutSec 2 } catch { $page = $null }
+              if (!$page) { Start-Sleep -Seconds 2 }
+            } until ($page -or (Get-Date) -gt $deadline)
+            if (!$page -or $page.Content -notmatch 'src="([^"]+\.js)"') { throw "Missing UI bundle" }
+            $asset = Invoke-WebRequest "$url$($Matches[1])"
+            if ($asset.StatusCode -ne 200) { throw "UI bundle unavailable" }
+            $projects = Invoke-RestMethod "$url/api/projects"
+            if ($projects.Count -ne 0) { throw "Expected a new database" }
+            foreach ($mode in 'classification','detection') {
+              $p = Invoke-RestMethod -Method Post "$url/api/example?mode=$mode"
+              $d = Invoke-RestMethod "$url/api/projects/$($p.id)"
+              if ($d.media.Count -ne 30 -or $d.practice_ids.Count -ne 2) { throw "Invalid $mode example" }
+              $frame = Invoke-WebRequest "$url/api/media/$($d.practice_ids[0])/file"
+              if ($frame.Headers.'Content-Type' -notmatch 'image/') { throw "Could not load practice image" }
+              Write-Host "$mode passed: 30 images, two practice frames, image served"
+            }
+            .\.venv\Scripts\python -c "import torch, torchvision, onnx, onnxruntime; from torchvision.ops import nms; assert nms(torch.tensor([[0.,0.,8.,8.]]),torch.tensor([.9]),.5).item()==0; print(torch.__version__,torchvision.__version__,onnxruntime.__version__)"
+            if ($LASTEXITCODE) { throw "ML runtime check failed" }
+          } finally {
+            Stop-Job $job
+            Remove-Job $job
+          }
