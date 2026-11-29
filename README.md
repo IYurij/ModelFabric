@@ -59,3 +59,7 @@ Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. De
 For an observed first-session check, give a new user their own labeled or labelable images and two tasks, without explaining the controls: “Train a model for your images” and “Show me one prediction the model got wrong.” Then ask “How many images was that result based on?” If the model made no observed errors, ask the participant to show how they determined that. Record where the participant needed help; automated acceptance checks cover the software workflow only.
 
 After setup, run `.\.venv\Scripts\python tests\acceptance.py`. The check creates separate synthetic datasets under `.verify`, trains both models and verifies their exported archives. You can inspect the saved reports and models afterwards.
+
+## License
+
+ModelFabric is licensed under the [Apache License, Version 2.0](LICENSE). Third-party libraries and pretrained weights are subject to their respective terms.
