@@ -2,7 +2,7 @@
 
 ModelFabric currently supports fine-tuning pretrained models for image classification and object detection. The next milestone is to import external model weights and fine-tune them on a local dataset.
 
-Later milestones introduce custom architectures, classical machine learning on tabular data, and experiments with weight-space programming (WSP and iWSP). Each checkbox pairs one change with a way to verify it. The numbers give a suggested order. The detection and tabular tracks can progress independently where indicated.
+Later milestones include [whole-video analysis](#analyze-a-whole-video), [events that unfold over time](#recognize-and-record-events), custom architectures, classical machine learning on tabular data, and experiments with weight-space programming (WSP and iWSP). Each checkbox pairs one change with a way to verify it. The numbers give a suggested order. Independent tracks can progress where indicated.
 
 ## Import and fine-tune pretrained models
 
@@ -33,6 +33,33 @@ Start this track after step 09. It can proceed alongside the classifier architec
 - [ ] **D1. Import weights for the supported Faster R-CNN detector.** Accept a compatible detector state dictionary and flag a classifier file before training.
 - [ ] **D2. Adapt the detector head to the project's classes.** After a short run, inspect predicted class names and box coordinates on a wide image.
 - [ ] **D3. Train the detector and its backbone from random initialization.** With the cache empty and network disconnected, complete a short run and verify ONNX output for a frame with boxes and a frame with no detections.
+
+## Analyze a whole video
+
+Today, importing a video lets you inspect it and extract stills for an image dataset. This track starts with an existing trained model and a local video file. It can begin before D1. The first deliverable is a result you can play back and inspect from beginning to end.
+
+- [ ] **V1. Decode a clip in presentation order.** Read frames and their source timestamps with FFmpeg. Check a variable-frame-rate fixture with numbered frames against its known timestamps, including the last frame.
+- [ ] **V2. Run an image classifier over the clip.** Save the source, model run, timestamp and prediction for each analyzed frame. On a clip that changes from horizontal to vertical stripes, verify that predictions match the same model on the corresponding stills.
+- [ ] **V3. Run an object detector over the clip.** Save boxes in original-frame coordinates. Verify alignment on a wide clip with a moving object and an empty interval.
+- [ ] **V4. Play and seek through the analysis.** Show predictions at the corresponding video time. Seek backwards across a scene change and check that a box from the later scene disappears.
+- [ ] **V5. Track objects within a shot.** Give each vehicle a track ID. On a fixture with two vehicles, follow the same one across frames and reset the tracks at a camera cut.
+- [ ] **V6. Save and reopen a video analysis.** Stream frames through a background job with progress and cancellation. Close the tab during a run, reopen the result and seek to the same tracks. Cancel a second run and verify that its status and timeline show how far it got.
+
+## Recognize and record events
+
+An event relates participants, states and times across frames. The first worked example uses a fixed camera: a school bus stops, its stop arm extends, and a car passes the bus while the arm is out. The result should identify the passing vehicle, show when each part happened and attach a plate reading when one is available. Start with short staged or synthetic clips with known vehicle tracks and plate text.
+
+- [ ] **E1. Annotate a reference event on a timeline.** Mark the bus, the car, the interval when the bus is stopped, the interval when its arm is extended and the instant the car passes. Reopen the annotations and jump to each marked time. This step can start alongside V1.
+- [ ] **E2. Compose an event from annotated observations.** Apply a saved rule to the E1 timeline. With the same actors and observations, move the pass from inside the active interval to just after retraction. Only the first timeline should produce a candidate.
+- [ ] **E3. Estimate when a tracked bus is stopped.** After V5, use a configurable motion tolerance and minimum duration for the fixed camera. Compare the resulting interval with annotations on a clip of a bus moving, stopping and leaving.
+- [ ] **E4. Recognize the stop-arm state on the bus.** Label bus crops as retracted, extended or obscured and train a first state classifier. Compare its timeline with a labeled clip that includes an occlusion. An obscured arm should yield an unknown state.
+- [ ] **E5. Detect a vehicle passing the stopped bus.** For the fixed view, mark a crossing line by the bus and its monitored direction. Record which track crossed and when. Check one passing car, one that stops short and one moving in the opposite direction.
+- [ ] **E6. Assemble candidates from the detected observations.** Feed E3–E5 into the rule from E2. On a clip with two cars, produce one candidate for the car that passes while the bus is stopped and its arm is extended. Verify that repeated frames create a single event and an uncertain arm state is flagged for review.
+- [ ] **E7. Find a plate crop for the passing vehicle.** Detect plates on frames around the pass and associate each crop with its vehicle track. In a two-car fixture, the crop attached to the event must belong to the passing car.
+- [ ] **E8. Read the plate locally.** Run OCR on crops from the same track. Compare with known plate text on a clear clip. If crops are unreadable or readings conflict, keep the event and mark the plate for review.
+- [ ] **E9. Review and record the outcome.** Open the source clip with lead-in and follow-through, the event timeline and the plate crop. Confirm or reject a candidate and correct a reading. Reopen it and verify that the original prediction and the reviewed result are both available.
+- [ ] **E10. Export an event record.** Include the source video ID, times, bus and vehicle track IDs, model and rule versions, evidence frames, plate result and review status. Check that each exported timestamp opens the matching source frame and that re-export preserves the event ID.
+- [ ] **E11. Evaluate complete events on held-out recordings.** Keep clips from the same source recording in one split. Match predictions to references once per passing vehicle within a declared time tolerance. Report event precision and recall, timing error, and plate exact matches on readable references. Include a missed event, a false alarm and a correctly detected pass with an unreadable plate.
 
 ## Build a custom architecture
 
@@ -78,3 +105,5 @@ Start with models whose expected behavior can be checked by hand. Weight-space p
 ## Verification
 
 Use the check beside each task to decide when it is complete. Repeat the clean Windows acceptance run when a new workflow reaches export: external weights (06), custom architectures (22), tabular models (28–30) and agent-generated models (40–41). Include the existing classification and detection checks in each of those runs. Select candidates using validation data and reserve the held-out test set for the final comparison.
+
+For video, add a clean Windows check at V6 for playback of a saved analysis and at E10–E11 for export and scoring of a complete bus event. Use a paired negative clip in which the same car passes after the arm retracts.
