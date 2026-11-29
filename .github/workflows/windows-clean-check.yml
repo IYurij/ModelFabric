@@ -67,8 +67,17 @@ jobs:
             }
             .\.venv\Scripts\python -c "import torch, torchvision, onnx, onnxruntime; from torchvision.ops import nms; assert nms(torch.tensor([[0.,0.,8.,8.]]),torch.tensor([.9]),.5).item()==0; print(torch.__version__,torchvision.__version__,onnxruntime.__version__)"
             if ($LASTEXITCODE) { throw "ML runtime check failed" }
+            .\.venv\Scripts\python -c "from PIL import Image; Image.new('RGB',(200,120),'navy').save('upload-smoke.jpg')"
+            $upload = curl.exe --fail --silent --show-error -F "files=@upload-smoke.jpg;type=image/jpeg" "$url/api/projects/$($p.id)/import"
+            if ($LASTEXITCODE -or ($upload | ConvertFrom-Json).imported -ne 1) { throw "JPEG multipart import failed" }
+            Write-Host "JPEG multipart import passed"
           } finally {
             Get-Content $stdout -Tail 30
             Get-Content $stderr -Tail 25
             if (!$launcher.HasExited) { taskkill.exe /pid $launcher.Id /t /f }
           }
+      - name: Train both models and verify ONNX exports
+        shell: powershell
+        env:
+          PYTHONUTF8: '1'
+        run: .\.venv\Scripts\python tests\acceptance.py
