@@ -41,18 +41,14 @@ jobs:
         shell: pwsh
         run: |
           $env:npm_config_cache = Join-Path $env:RUNNER_TEMP 'empty-npm-cache'
-          $job = Start-Job -ArgumentList $PWD.Path -ScriptBlock {
-            param($repo)
-            Set-Location -LiteralPath $repo
-            powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Start-ModelFabric.ps1 -CpuOnly
-            if ($LASTEXITCODE) { throw "Launcher exited with $LASTEXITCODE" }
-          }
+          $stdout = Join-Path $env:RUNNER_TEMP 'modelfabric-stdout.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'modelfabric-stderr.log'
+          $launcher = Start-Process powershell.exe -WindowStyle Hidden -PassThru -WorkingDirectory $PWD.Path -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','.\Start-ModelFabric.ps1','-CpuOnly' -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $url = 'http://127.0.0.1:8790'
             $deadline = (Get-Date).AddMinutes(20)
             do {
-              Receive-Job $job
-              if ($job.State -ne 'Running') { throw "Launcher stopped before serving HTTP" }
+              if ($launcher.HasExited) { throw "Launcher stopped before serving HTTP, exit code $($launcher.ExitCode)" }
               try { $page = Invoke-WebRequest $url -TimeoutSec 2 } catch { $page = $null }
               if (!$page) { Start-Sleep -Seconds 2 }
             } until ($page -or (Get-Date) -gt $deadline)
@@ -72,6 +68,7 @@ jobs:
             .\.venv\Scripts\python -c "import torch, torchvision, onnx, onnxruntime; from torchvision.ops import nms; assert nms(torch.tensor([[0.,0.,8.,8.]]),torch.tensor([.9]),.5).item()==0; print(torch.__version__,torchvision.__version__,onnxruntime.__version__)"
             if ($LASTEXITCODE) { throw "ML runtime check failed" }
           } finally {
-            Stop-Job $job
-            Remove-Job $job
+            Get-Content $stdout -Tail 30
+            Get-Content $stderr -Tail 25
+            if (!$launcher.HasExited) { $launcher.Kill($true) }
           }
