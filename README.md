@@ -7,6 +7,8 @@ ModelFabric is a local computer vision studio for Windows. Use its browser inter
 | “Does this bearing have a crack?” Choose one label for the whole image. | Image classification | ResNet-18 |
 | “Where are the cracks?” Draw a bounding box around each defect. | Object detection | Faster R-CNN ResNet-50 FPN |
 
+For planned features and their acceptance criteria, see the [ModelFabric Roadmap](ROADMAP.md).
+
 ## Start the studio
 
 Install Git, 64-bit Python 3.13, Node.js 22.12 or later with npm, and FFmpeg with ffprobe on your PATH. For a first CPU run, open PowerShell and run the following commands.
