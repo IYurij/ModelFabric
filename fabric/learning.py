@@ -1,0 +1,246 @@
+import base64
+import io
+import math
+import threading
+import os
+import time
+
+from .store import MEDIA, ROOT
+
+os.environ.setdefault("TORCH_HOME", str(ROOT / "cache"))
+
+import numpy as np
+import torch
+from PIL import Image, ImageOps
+from torch import nn
+from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models.detection import (
+    FasterRCNN_ResNet50_FPN_Weights,
+    fasterrcnn_resnet50_fpn,
+)
+from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
+from torchvision.transforms.functional import normalize, pil_to_tensor
+from .metrics import summarize
+
+
+def model_for(mode, count, pretrained):
+    if mode == "classification":
+        net = resnet18(weights=ResNet18_Weights.DEFAULT if pretrained else None)
+        net.fc = nn.Linear(net.fc.in_features, count)
+    elif not pretrained:
+        # Recreate the COCO backbone's frozen normalization without fetching its initial weights.
+        from torchvision.models.detection import FasterRCNN
+        from torchvision.models.detection.backbone_utils import resnet_fpn_backbone
+        from torchvision.ops.misc import FrozenBatchNorm2d
+
+        backbone = resnet_fpn_backbone(backbone_name="resnet50", weights=None)
+        net = FasterRCNN(
+            backbone, count + 1, min_size=640, max_size=640, box_score_thresh=0.001
+        )
+        for layer in backbone.modules():
+            if isinstance(layer, FrozenBatchNorm2d):
+                layer.eps = 0.0
+    else:
+        net = fasterrcnn_resnet50_fpn(
+            weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT if pretrained else None,
+            weights_backbone=None,
+            min_size=640,
+            max_size=640,
+            box_score_thresh=0.001,
+        )
+        net.roi_heads.box_predictor = FastRCNNPredictor(
+            net.roi_heads.box_predictor.cls_score.in_features, count + 1
+        )
+    return net
+
+
+def prepare(im, mode):
+    if mode == "classification":
+        image = im.resize((224, 224), Image.Resampling.BILINEAR)
+        geometry = (1, 1, 0, 0)
+    else:
+        ratio = 640 / max(im.size)
+        w, h = max(1, round(im.width * ratio)), max(1, round(im.height * ratio))
+        dx, dy = (640 - w) // 2, (640 - h) // 2
+        image = Image.new("RGB", (640, 640), (0, 0, 0))
+        image.paste(im.resize((w, h), Image.Resampling.BILINEAR), (dx, dy))
+        geometry = (w / im.width, h / im.height, dx, dy)
+    x = pil_to_tensor(image).float().div_(255)
+    if mode == "classification":
+        x = normalize(x, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    return x, geometry
+
+
+def load_image(item, mode):
+    with Image.open(MEDIA / item["file"]) as im:
+        return prepare(im.convert("RGB"), mode)
+
+
+def targets(item, geo, device):
+    sx, sy, dx, dy = geo
+    coords = [
+        [x * sx + dx, y * sy + dy, x2 * sx + dx, y2 * sy + dy]
+        for x, y, x2, y2 in [b["xyxy"] for b in item["boxes"]]
+    ]
+    return dict(
+        boxes=torch.tensor(coords, dtype=torch.float32, device=device).reshape(-1, 4),
+        labels=torch.tensor(
+            [b["label"] + 1 for b in item["boxes"]], dtype=torch.int64, device=device
+        ),
+    )
+
+
+def restore(box, item, geo):
+    sx, sy, dx, dy = geo
+    return [
+        min(item["width"], max(0, (box[0] - dx) / sx)),
+        min(item["height"], max(0, (box[1] - dy) / sy)),
+        min(item["width"], max(0, (box[2] - dx) / sx)),
+        min(item["height"], max(0, (box[3] - dy) / sy)),
+    ]
+
+
+def decode_prediction(out, mode, item, geometry):
+    if mode == "classification":
+        prob = out[0].softmax(0)
+        return dict(pred=int(prob.argmax()), score=float(prob.max()))
+    result = out[0]
+    predictions = []
+    for box, label, score in zip(
+        result["boxes"].tolist(), result["labels"].tolist(), result["scores"].tolist()
+    ):
+        rect = restore(box, item, geometry)
+        if rect[2] > rect[0] and rect[3] > rect[1]:
+            predictions.append(dict(label=label - 1, score=score, xyxy=rect))
+    return dict(pred=predictions)
+
+
+_preview_lock = threading.Lock()
+
+
+@torch.inference_mode()
+def preview_image(weights, project, threshold, stream):
+    with _preview_lock:
+        try:
+            with Image.open(stream) as src:
+                image = ImageOps.exif_transpose(src).convert("RGB")
+        except (OSError, Image.DecompressionBombError) as exc:
+            raise ValueError("Choose a readable image file.") from exc
+        mode = project["mode"]
+        batch, geometry = prepare(image, mode)
+        net = model_for(mode, len(project["classes"]), False).eval()
+        net.load_state_dict(torch.load(weights, weights_only=True, map_location="cpu"))
+        item = dict(width=image.width, height=image.height)
+        prediction = decode_prediction(net(batch[None]), mode, item, geometry)
+        if mode == "detection":
+            prediction["pred"] = [
+                box for box in prediction["pred"] if box["score"] >= threshold
+            ]
+        image.thumbnail((1000, 800))
+        buf = io.BytesIO()
+        image.save(buf, "JPEG", quality=85)
+        return dict(
+            **item,
+            **prediction,
+            mode=mode,
+            classes=project["classes"],
+            threshold=threshold,
+            image="data:image/jpeg;base64,"
+            + base64.b64encode(buf.getvalue()).decode("ascii"),
+        )
+
+
+@torch.inference_mode()
+def evaluate(net, snap, part, threshold, device):
+    p = snap["project"]
+    mode = p["mode"]
+    net.eval()
+    rows = []
+    times = []
+    validation_losses = []
+
+    def sync():
+        if device.type == "cuda":
+            torch.cuda.synchronize()
+
+    images = {m["id"]: m for m in snap["media"]}
+    for key in snap["parts"][part]:
+        m = images[key]
+        x, geo = load_image(m, mode)
+        batch = x.to(device).unsqueeze(0)
+        if not times:
+            for _ in range(3):
+                net(batch)
+        sync()
+        start = time.perf_counter()
+        out = net(batch)
+        sync()
+        times.append((time.perf_counter() - start) * 1000)
+        row = dict(id=key, name=m["name"], width=m["width"], height=m["height"])
+        row.update(decode_prediction(out, mode, m, geo))
+        row["truth"] = m["label"] if mode == "classification" else m["boxes"]
+        if mode == "classification" and part == "val":
+            target = torch.tensor([m["label"]], device=device)
+            validation_losses.append(
+                nn.functional.cross_entropy(out.double(), target).item()
+            )
+        rows.append(row)
+    result = summarize(rows, p["classes"], mode, threshold)
+    if validation_losses:
+        loss = math.fsum(validation_losses) / len(validation_losses)
+        if not math.isfinite(loss):
+            raise ValueError("Validation loss is not finite.")
+        result["validation_loss"] = loss
+    result["summary"]["latency"] = float(np.mean(times))
+    result.update(
+        mode=mode,
+        part=part,
+        device=torch.cuda.get_device_name(device) if device.type == "cuda" else "CPU",
+        size=224 if mode == "classification" else 640,
+    )
+    goals = []
+    for goal in p["goals"]:
+        data = (
+            result["summary"] if goal["label"] is None else result["per"][goal["label"]]
+        )
+        actual = data[goal["metric"]]
+        passed = (
+            None
+            if actual is None
+            else (
+                actual <= goal["target"]
+                if goal["metric"] == "latency"
+                else actual >= goal["target"]
+            )
+        )
+        goals.append(dict(**goal, actual=actual, passed=passed))
+    result["goals"] = goals
+    return result
+
+
+def train_epoch(net, items, mode, device, optimizer, generator, stop):
+    net.train()
+    order = torch.randperm(len(items), generator=generator).tolist()
+    size = 8 if mode == "classification" else 2
+    losses = []
+    for start in range(0, len(items), size):
+        if stop.exists():
+            raise InterruptedError()
+        batch = [items[i] for i in order[start : start + size]]
+        data = [load_image(m, mode) for m in batch]
+        tensors = [x.to(device) for x, _ in data]
+        if mode == "classification":
+            logits = net(torch.stack(tensors))
+            loss = nn.functional.cross_entropy(
+                logits, torch.tensor([m["label"] for m in batch], device=device)
+            )
+        else:
+            labels = [targets(m, geo, device) for m, (_, geo) in zip(batch, data)]
+            loss = sum(net(tensors, labels).values())
+        if not torch.isfinite(loss):
+            raise ValueError("Training stopped because the loss is not finite.")
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        optimizer.step()
+        losses.append(float(loss.detach()))
+    return sum(losses) / len(losses)

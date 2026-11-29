@@ -1,0 +1,52 @@
+# ModelFabric
+
+ModelFabric is a local computer vision studio for Windows. Use the browser to define a task, inspect images and video, annotate a dataset, train a classifier or detector and export a verified model with an evaluation report.
+
+## Start the studio
+
+Install 64-bit Python 3.13, Node.js 22.12 or later with npm, and FFmpeg with ffprobe on your PATH. In PowerShell, run this command from the project directory:
+
+```powershell
+.\Start-ModelFabric.ps1
+```
+
+Open **http://127.0.0.1:8790**. Use `-Port 8791` for a different port. If the local PowerShell execution policy blocks the script, run `powershell -ExecutionPolicy Bypass -File .\Start-ModelFabric.ps1` for that process.
+
+The launcher creates a virtual environment, installs pinned dependencies and builds the interface. On NVIDIA systems it selects PyTorch with CUDA 12.8. Use `-CpuOnly` to install the CPU build, or select CPU for an individual experiment. Initial setup and the first pretrained-weight download need an internet connection. Subsequent launches reuse the dependencies and cached weights.
+
+## Try annotation
+
+On the workspace page, the **Bearing inspection** example offers two exercises. **Label images** opens a classification project. Choose **Pass** or **Crack** for the whole image. **Draw boxes** opens an object detection project. Drag around the visible crack and adjust the corners. For a clean bearing, select **Confirm this image contains no objects**.
+
+Each example contains 28 annotated references and two practice images. **Annotate images** opens the next unfinished image in the queue. Use **Save & next** (Ctrl+Enter) to save and advance, or **Skip** to leave it for later. The progress count excludes images marked **Exclude from dataset**.
+
+On either practice image, choose **Check my annotation** to compare your draft with the generated reference. A dashed blue outline shows where the crack is. You can move, resize or delete your own boxes and check again before saving.
+
+Open **Browse images** to see up to 48 thumbnails per page. Search by filename and combine the status and class filters. Open a thumbnail to edit it, then use **Save & return** to go back to the same page and selection. The browser tab remembers this grid for each project. **Edit annotation** beneath an evaluation image still opens that particular source image. Completed experiments keep their original data.
+
+## Work with your own dataset
+
+1. Select **New project**. Choose the task, enter your class names, describe the decision and set measurable success criteria. Object detection handles the background class automatically.
+2. In **Capture conditions**, import images or video. Save individual frames or extract a series at a chosen interval. Compare two images at a shared zoom and record observations about lighting, angle and feature visibility.
+3. In **Annotate images**, label images or draw boxes. Classification accepts a parent folder with one subfolder per class. Detection accepts COCO JSON with images, categories and annotations. COCO boxes use pixel coordinates in [x, y, width, height] format. Define the matching class names first.
+4. Group images of the same object or scene together. Frames from a video share its source group. The splitter targets 70/15/15 for training, validation and testing while keeping groups together. Review the actual split sizes and class coverage before training.
+5. In **Training**, choose the number of epochs and device. Track loss and validation performance. The best checkpoint is selected by accuracy for classification or mAP for detection. Training continues in a separate process when you close the tab. One compute job runs at a time.
+6. In **Evaluate & export**, inspect the confusion matrix or detection overlays. Tune the detector threshold on validation data, then lock settings for the test set. After ONNX Runtime verification, download the ZIP containing PyTorch weights, the ONNX model, class names, preprocessing metadata, metrics and a standalone HTML report.
+
+## Storage and metrics
+
+**Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
+
+**Review results** opens that experiment’s saved predictions. The summary names the evaluation set and the number of images. Select a class mix-up, a miss or a false alarm to inspect the relevant photos. After changing a detector’s threshold, run validation to compare the counts on the same images. **Try an image** runs the saved checkpoint on a separate photo before or after export. Trial photos are processed locally and do not enter the dataset or evaluation scores.
+
+SQLite metadata lives in `workspace`, media in `workspace/media` and experiment snapshots, logs and models in `workspace/runs`. Set `MODELFABRIC_DATA` to use another directory. Datasets stay on your computer.
+
+Inference time is the mean for one image after three warm-up calls, excluding disk I/O and preprocessing. Detector mAP uses IoU thresholds from 0.50 to 0.95 in steps of 0.05 with 101 recall points. Threshold-specific counts and error examples use IoU 0.50. A dash indicates insufficient data. All-class precision, recall and F1 goals use macro averages.
+
+Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
+
+## Acceptance check
+
+For an observed first-session check, give a new user their own labeled or labelable images and two tasks, without explaining the controls: “Train a model for your images” and “Show me one prediction the model got wrong.” Then ask “How many images was that result based on?” If the model made no observed errors, ask the participant to show how they determined that. Record where the participant needed help; automated acceptance checks cover the software workflow only.
+
+After setup, run `.\.venv\Scripts\python tests\acceptance.py`. The check creates separate synthetic datasets under `.verify`, trains both models and verifies their exported archives. You can inspect the saved reports and models afterwards.

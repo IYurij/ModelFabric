@@ -1,0 +1,550 @@
+from functools import lru_cache
+import hashlib
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Literal
+
+import psutil
+from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, model_validator
+
+from .media import check, extract, import_files, thumbnail, validate_box
+from .sample import _render_bearing, sample_data, practice_frames, check_practice
+from PIL import ImageDraw
+from .legacy import migrate_examples, translate_snapshot
+from .store import (
+    MEDIA,
+    RUNS,
+    db,
+    dump,
+    get,
+    init,
+    now,
+    read_file,
+    records,
+    save,
+    split_data,
+    uid,
+    write_file,
+)
+
+init()
+migrate_examples()
+app = FastAPI(title="ModelFabric", docs_url=None, redoc_url=None)
+ACTIVE = {"training", "validating", "exporting"}
+
+
+@app.middleware("http")
+async def local_only(request: Request, call_next):
+    host = request.url.hostname
+    origin = request.headers.get("origin")
+    if host not in ("localhost", "127.0.0.1", "::1", "testserver") or (
+        origin and origin != str(request.base_url).rstrip("/")
+    ):
+        return JSONResponse(
+            {"detail": "Only the local interface is allowed."}, status_code=403
+        )
+    return await call_next(request)
+
+
+@app.exception_handler(ValueError)
+async def bad_input(request, exc):
+    return JSONResponse({"detail": str(exc)}, status_code=422)
+
+
+@app.exception_handler(KeyError)
+async def missing(request, exc):
+    return JSONResponse({"detail": "Record not found."}, status_code=404)
+
+
+class Goal(BaseModel):
+    metric: Literal["recall", "precision", "f1", "accuracy", "map", "latency"]
+    label: int | None = None
+    target: float = Field(ge=0)
+
+
+class Project(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    mode: Literal["classification", "detection"]
+    description: str = ""
+    decision: str = ""
+    classes: list[str] = Field(min_length=1)
+    goals: list[Goal] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_project(self):
+        self.name = self.name.strip()
+        self.classes = [s.strip() for s in self.classes]
+        check(
+            self.name
+            and all(self.classes)
+            and len(set(self.classes)) == len(self.classes),
+            "Enter a project name and unique, nonempty class names.",
+        )
+        check(
+            self.mode != "classification" or len(self.classes) >= 2,
+            "Classification requires at least two classes.",
+        )
+        for g in self.goals:
+            check(
+                g.metric == "latency" or g.target <= 1,
+                "The metric target must be between 0 and 1.",
+            )
+            check(
+                g.label is None
+                or (
+                    g.metric in ("recall", "precision", "f1")
+                    and 0 <= g.label < len(self.classes)
+                ),
+                "Invalid class for this criterion.",
+            )
+            check(
+                g.metric
+                not in (("accuracy",) if self.mode == "detection" else ("map",)),
+                "This criterion is unavailable for this task.",
+            )
+        return self
+
+
+def insert_project(con, p):
+    item = dict(id=uid(), created=now(), **p)
+    con.execute(
+        "insert into projects values(?,?,?)", (item["id"], dump(item), item["created"])
+    )
+    return item
+
+
+@app.get("/api/projects")
+def projects():
+    with db() as con:
+        return [
+            {**json.loads(r[0]), "images": r[1], "experiments": r[2]}
+            for r in con.execute("""
+        select p.data,(select count(*) from media m where m.project=p.id and json_extract(m.data,'$.kind')='image'),
+        (select count(*) from runs r where r.project=p.id) from projects p order by p.rowid desc""")
+        ]
+
+
+@app.post("/api/projects")
+def create(p: Project):
+    with db() as con:
+        return insert_project(con, p.model_dump())
+
+
+@app.post("/api/example")
+def example(mode: Literal["classification", "detection"] = "classification"):
+    with db() as con:
+        p = insert_project(
+            con,
+            dict(
+                name="Bearing inspection"
+                if mode == "classification"
+                else "Bearing crack detection",
+                mode=mode,
+                template="bearing",
+                description="Identify cracked bearing rings in inspection images."
+                if mode == "classification"
+                else "Locate each crack on the bearing ring.",
+                decision="Send cracked bearings for a second inspection.",
+                classes=["Pass", "Crack"] if mode == "classification" else ["Crack"],
+                goals=[
+                    dict(
+                        metric="recall",
+                        label=1 if mode == "classification" else 0,
+                        target=0.95,
+                    ),
+                    dict(metric="latency", label=None, target=100),
+                ],
+            ),
+        )
+        sample_data(con, p["id"], mode)
+        return p
+
+
+@app.get("/api/preview.png")
+def preview(boxed: bool = False):
+    stream = io.BytesIO()
+    image, boxes = _render_bearing(4, True, 600)
+    if boxed:
+        ImageDraw.Draw(image).rectangle(boxes[0]["xyxy"], outline="#bdf36a", width=6)
+    image.save(stream, "PNG")
+    return Response(
+        stream.getvalue(),
+        media_type="image/png",
+        headers={"Cache-Control": "max-age=86400"},
+    )
+
+
+@app.put("/api/projects/{key}")
+def edit_project(key: str, p: Project):
+    with db() as con:
+        con.execute("begin immediate")
+        old = get(con, "projects", key)
+        if records(con, "media", key) or records(con, "runs", key):
+            check(
+                p.mode == old["mode"]
+                and p.classes[: len(old["classes"])] == old["classes"],
+                "After importing data, keep the existing class order and task type. You can append new classes.",
+            )
+        old.update(p.model_dump())
+        save(con, "projects", old)
+        return old
+
+
+def live_run(con, r):
+    if r["status"] in ACTIVE and r.get("pid"):
+        try:
+            proc = psutil.Process(r["pid"])
+            alive = proc.is_running() and abs(proc.create_time() - r["birth"]) < 1
+        except psutil.Error:
+            alive = False
+        if not alive:
+            r.update(status="failed", error="The worker process was interrupted.")
+            save(con, "runs", r)
+    return r
+
+
+def dataset_version(project, images, parts):
+    return hashlib.sha256(
+        dump([project["mode"], project["classes"], images, parts]).encode()
+    ).hexdigest()[:12]
+
+
+@lru_cache(maxsize=128)
+def legacy_dataset_version(key):
+    snapshot = read_file(RUNS / key / "snapshot.json")
+    translate_snapshot(snapshot)
+    return dataset_version(snapshot["project"], snapshot["media"], snapshot["parts"])
+
+
+@app.get("/api/projects/{key}")
+def detail(key: str):
+    with db() as con:
+        con.execute("begin immediate")
+        p = get(con, "projects", key)
+        media = records(con, "media", key)
+        runs = [live_run(con, r) for r in reversed(records(con, "runs", key))]
+        if p.get("template") == "legacy-bearing":
+            for run in runs:
+                run["dataset_version"] = legacy_dataset_version(run["id"])
+        images = [m for m in media if m["kind"] == "image" and not m["excluded"]]
+        split = split_data(p, images)
+        return dict(
+            practice_ids=list(practice_frames(p, media)),
+            version=dataset_version(p, images, split["parts"]),
+            project=p,
+            media=media,
+            split=split,
+            runs=runs,
+        )
+
+
+@app.get("/api/experiments")
+def experiments():
+    with db() as con:
+        con.execute("begin immediate")
+        return [
+            {"r": live_run(con, json.loads(row[0])), "p": json.loads(row[1])}
+            for row in con.execute(
+                "select r.data,p.data from runs r join projects p on r.project=p.id order by r.rowid desc"
+            )
+        ]
+
+
+@app.post("/api/projects/{key}/import")
+def ingest(
+    key: str,
+    files: list[UploadFile] = File(default=[]),
+    paths: str = Form("[]"),
+    coco: UploadFile | None = File(None),
+    folders: bool = Form(False),
+):
+    names = json.loads(paths) or [f.filename for f in files]
+    annotations = json.load(coco.file) if coco else None
+    return {"imported": import_files(key, files, names, annotations, folders)}
+
+
+@app.get("/api/media/{key}/file")
+def media_file(key: str):
+    with db() as con:
+        m = get(con, "media", key)
+    return FileResponse(MEDIA / m["file"])
+
+
+@app.get("/api/media/{key}/thumbnail")
+def media_thumbnail(key: str):
+    with db() as con:
+        image = get(con, "media", key)
+    return FileResponse(
+        thumbnail(image),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "private, max-age=31536000, immutable"},
+    )
+
+
+class Clip(BaseModel):
+    start: float = Field(ge=0)
+    end: float | None = None
+    step: float = Field(default=1, gt=0)
+
+
+@app.post("/api/media/{key}/frames")
+def frames(key: str, clip: Clip):
+    with db() as con:
+        row = con.execute("select project from media where id=?", (key,)).fetchone()
+    if not row:
+        raise KeyError(key)
+    return {"count": extract(row[0], key, **clip.model_dump())}
+
+
+class Box(BaseModel):
+    label: int
+    xyxy: tuple[float, float, float, float]
+
+
+class Annotation(BaseModel):
+    label: int | None = None
+    boxes: list[Box] | None = None
+    done: bool | None = None
+    group: str | None = None
+    notes: str | None = None
+    excluded: bool | None = None
+
+
+@app.post("/api/media/{key}/practice-check")
+def practice_check(key: str, draft: Annotation):
+    with db() as con:
+        image = get(con, "media", key)
+        pid = con.execute("select project from media where id=?", (key,)).fetchone()[0]
+        project = get(con, "projects", pid)
+        practice = practice_frames(project, records(con, "media", pid))
+    check(
+        key in practice,
+        "Reference feedback is only available for the two practice images.",
+    )
+    boxes = [b.model_dump() for b in draft.boxes or []]
+    for box in boxes:
+        validate_box(image, project, box)
+    return check_practice(
+        project["mode"], practice[key], draft.label, boxes, draft.done
+    )
+
+
+@app.patch("/api/media/{key}")
+def annotate(key: str, data: Annotation):
+    with db() as con:
+        con.execute("begin immediate")
+        m = get(con, "media", key)
+        project = con.execute(
+            "select project from media where id=?", (key,)
+        ).fetchone()[0]
+        p = get(con, "projects", project)
+        changes = data.model_dump(exclude_unset=True)
+        if "group" in changes:
+            check(
+                m["kind"] == "image"
+                and not m["source"]
+                and changes["group"]
+                and changes["group"].strip(),
+                "Video frames inherit their source group. Other images need a nonempty group name.",
+            )
+        m.update(changes)
+        if m["kind"] == "image":
+            if p["mode"] == "classification":
+                check(
+                    m["label"] is None or 0 <= m["label"] < len(p["classes"]),
+                    "Unknown class.",
+                )
+                check(not m["done"] or m["label"] is not None, "Choose a class.")
+            else:
+                for box in m["boxes"]:
+                    validate_box(m, p, box)
+        save(con, "media", m)
+        return m
+
+
+class Training(BaseModel):
+    epochs: int = Field(default=5, ge=1, le=500)
+    device: Literal["auto", "cpu"] = "auto"
+    seed: int = Field(default=42, ge=0, le=2147483647)
+
+
+def launch(con, r, action):
+    folder = RUNS / r["id"]
+    (folder / "stop").unlink(missing_ok=True)
+    with (folder / "worker.log").open("ab") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "fabric.worker", r["id"], action],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    r.update(pid=proc.pid, birth=psutil.Process(proc.pid).create_time(), error=None)
+    save(con, "runs", r)
+    return r
+
+
+def idle(con):
+    for row in con.execute(
+        "select data from runs where json_extract(data,'$.status') in ('training','exporting','validating')"
+    ):
+        check(
+            live_run(con, json.loads(row[0]))["status"] not in ACTIVE,
+            "Wait for the current operation to finish.",
+        )
+
+
+@app.post("/api/projects/{key}/train")
+def train(key: str, config: Training):
+    with db() as con:
+        con.execute("begin immediate")
+        idle(con)
+        p = get(con, "projects", key)
+        media = [
+            m
+            for m in records(con, "media", key)
+            if not m["excluded"] and m["kind"] == "image"
+        ]
+        split = split_data(p, media)
+        check(not split["errors"], " ".join(split["errors"]))
+        snap = dict(project=p, media=media, parts=split["parts"])
+        version = dataset_version(p, media, split["parts"])
+        r = dict(
+            id=uid(),
+            project=key,
+            created=now(),
+            version=version,
+            status="training",
+            history=[],
+            config=config.model_dump(),
+            threshold=0.5,
+            locked=False,
+            stage="train",
+            best=None,
+        )
+        folder = RUNS / r["id"]
+        folder.mkdir()
+        write_file(folder / "snapshot.json", snap)
+        con.execute("insert into runs values(?,?,?)", (r["id"], key, dump(r)))
+        return launch(con, r, "train")
+
+
+class Threshold(BaseModel):
+    threshold: float = Field(default=0.5, ge=0, le=1)
+
+
+@app.post("/api/runs/{key}/{action}")
+def action(key: str, action: Literal["stop", "validate", "export"], cfg: Threshold):
+    with db() as con:
+        con.execute("begin immediate")
+        r = live_run(con, get(con, "runs", key))
+        if action == "stop":
+            check(r["status"] == "training", "Training has already finished.")
+            (RUNS / key / "stop").touch()
+            return {"stopping": True}
+        idle(con)
+        check((RUNS / key / "best.pt").exists(), "Train a model first.")
+        check(
+            not r["locked"]
+            or (
+                action == "export"
+                and r["status"] == "failed"
+                and cfg.threshold == r["threshold"]
+            ),
+            "Test evaluation settings are locked.",
+        )
+        if action == "export":
+            validation = RUNS / key / "val.json"
+            check(
+                validation.exists()
+                and cfg.threshold == read_file(validation)["threshold"],
+                "Validate the selected threshold first.",
+            )
+            r["locked"] = True
+        r.update(
+            threshold=cfg.threshold,
+            status="validating" if action == "validate" else "exporting",
+            stage=action,
+        )
+        return launch(con, r, action)
+
+
+@app.get("/api/runs/{key}/results/{part}")
+def results(key: str, part: Literal["val", "test"]):
+    with db() as con:
+        run = get(con, "runs", key)
+        project = get(con, "projects", run["project"])
+    path = RUNS / key / (part + ".json")
+    if not path.exists():
+        raise KeyError(key)
+    result = read_file(path)
+    if project.get("template") == "legacy-bearing":
+        translate_snapshot(read_file(path.parent / "snapshot.json"), result)
+    from .metrics import correct_frames, explain
+
+    result["explanation"] = explain(result)
+    other = "test" if part == "val" else "val"
+    other_path = path.with_name(other + ".json")
+    history = run["history"]
+    selected_epoch = run.get("selected_epoch")
+    if selected_epoch is None:
+        # Older runs kept the first checkpoint to reach the best validation score.
+        selected_epoch = next(
+            (e["epoch"] for e in history if e["score"] == run["best"]), None
+        )
+    result["training_summary"] = {
+        "completed_epochs": len(history),
+        "selected_epoch": selected_epoch,
+        part: correct_frames(result),
+        other: correct_frames(read_file(other_path)) if other_path.exists() else None,
+    }
+    return result
+
+
+@app.get("/api/runs/{key}/download")
+def download(key: str):
+    with db() as con:
+        r = get(con, "runs", key)
+        project = get(con, "projects", r["project"])
+    check(r["status"] == "exported", "The export has not been verified yet.")
+    folder = RUNS / key
+    path = folder / "model.zip"
+    if "lang='ru'" in (folder / "report.html").read_text(encoding="utf8")[:100]:
+        from .export import english_archive
+
+        path = english_archive(
+            folder, r["parity"], project.get("template") == "legacy-bearing"
+        )
+    return FileResponse(path, filename=f"ModelFabric-{key[:8]}.zip")
+
+
+@app.post("/api/runs/{key}/preview/image")
+def try_image(key: str, image: UploadFile = File(...)):
+    with db() as con:
+        run = get(con, "runs", key)
+        project = get(con, "projects", run["project"])
+    folder = RUNS / key
+    check(
+        run["best"] is not None and run["status"] not in ACTIVE,
+        "Wait for the experiment to finish.",
+    )
+    snap = read_file(folder / "snapshot.json")
+    if project.get("template") == "legacy-bearing":
+        translate_snapshot(snap)
+    from .learning import preview_image
+
+    return preview_image(
+        folder / "best.pt",
+        snap["project"],
+        read_file(folder / "val.json")["threshold"],
+        image.file,
+    )
+
+
+if Path("dist").is_dir():
+    app.mount("/", StaticFiles(directory="dist", html=True), name="ui")

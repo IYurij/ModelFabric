@@ -1,0 +1,11 @@
+.venv/
+node_modules/
+dist/
+workspace/
+.verify/
+__pycache__/
+*.pyc
+.vite/
+.ruff_cache/
+.playwright-cli/
+output/playwright/
