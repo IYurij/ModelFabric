@@ -2,7 +2,7 @@
 
 ModelFabric currently supports fine-tuning pretrained models for image classification and object detection. The next milestone is to import external model weights and fine-tune them on a local dataset.
 
-Later milestones include [whole-video analysis](#analyze-a-whole-video), [events that unfold over time](#recognize-and-record-events), custom architectures, classical machine learning on tabular data, and experiments with weight-space programming (WSP and iWSP). Each checkbox pairs one change with a way to verify it. The numbers give a suggested order. Independent tracks can progress where indicated.
+Later milestones include [whole-video analysis](#analyze-a-whole-video), a [visual event scenario builder](#event-scenario-builder), custom architectures, classical machine learning on tabular data, and experiments with weight-space programming (WSP and iWSP). Each checkbox pairs one change with a way to verify it. The numbers give a suggested order. Independent tracks can progress where indicated.
 
 ## Import and fine-tune pretrained models
 
@@ -42,12 +42,30 @@ Today, importing a video lets you inspect it and extract stills for an image dat
 - [ ] **V2. Run an image classifier over the clip.** Save the source, model run, timestamp and prediction for each analyzed frame. On a clip that changes from horizontal to vertical stripes, verify that predictions match the same model on the corresponding stills.
 - [ ] **V3. Run an object detector over the clip.** Save boxes in original-frame coordinates. Verify alignment on a wide clip with a moving object and an empty interval.
 - [ ] **V4. Play and seek through the analysis.** Show predictions at the corresponding video time. Seek backwards across a scene change and check that a box from the later scene disappears.
-- [ ] **V5. Track objects within a shot.** Give each vehicle a track ID. On a fixture with two vehicles, follow the same one across frames and reset the tracks at a camera cut.
+- [ ] **V5. Track objects within a shot.** Give each tracked object an ID. On a fixture with two objects of the same class, follow the same one across frames and reset the tracks at a camera cut.
 - [ ] **V6. Save and reopen a video analysis.** Stream frames through a background job with progress and cancellation. Close the tab during a run, reopen the result and seek to the same tracks. Cancel a second run and verify that its status and timeline show how far it got.
 
 ## Recognize and record events
 
-An event relates participants, states and times across frames. The first worked example uses a fixed camera: a school bus stops, its stop arm extends, and a car passes the bus while the arm is out. The result should identify the passing vehicle, show when each part happened and attach a plate reading when one is available. Start with short staged or synthetic clips with known vehicle tracks and plate text.
+### Event scenario builder
+
+Let a user open a video, name the participants, describe what happens to them and try the rule on the timeline without writing code. A state lasts for an interval (a parcel is stationary). An action happens at a time (the parcel crosses an exit line). Use hand-marked observations for the first working version so a user can test a scenario before training a detector.
+
+- [ ] **S1. Create a scenario and name its object roles.** In the editor, add a role such as “parcel” and map it to a project class such as “box”. Save and reopen the draft. A second role may use the same class under a different name.
+- [ ] **S2. Define and mark a state.** Name a state for a role and mark its interval on one object's track in a clip. Seek to the middle and end of the interval to check when it applies. Leave an obscured interval unknown.
+- [ ] **S3. Define and mark an action.** Name an action for a role, mark its instant on the track and jump back to that frame. Two parcels crossing the same line must have separate observations.
+- [ ] **S4. Arrange steps with Then.** Add, remove and reorder action cards. Mark “parcel enters” followed by “parcel exits” and get one match. Reverse the cards and rerun on the same marks to get zero matches.
+- [ ] **S5. Keep the same participant across steps.** Bind a role to one track for the duration of a match. A clip where parcel A enters and parcel B exits must leave A's sequence incomplete.
+- [ ] **S6. Add a While condition.** Allow an action to require an active state on the same or a different role. Count a parcel crossing while an indicator is green. Move the crossing past the green interval to get no match, or into an unknown interval to get a review candidate.
+- [ ] **S7. Add time limits.** Set a minimum state duration and a maximum delay between steps, in seconds. For a two-second stop followed by an exit within ten seconds, test at each boundary and just outside it using video timestamps.
+- [ ] **S8. Try a draft on a video.** Show matching intervals and a step-by-step trace with times and highlighted participants. For a near miss, seek to the last satisfied step and see which condition failed or lacked evidence. Edit one condition and rerun on the same observations.
+- [ ] **S9. Connect the builder to video analysis.** After V5, let users choose an observation source for each state or action, such as a state classifier on a track or a directional line crossing. Run a parcel scenario on a second clip without hand marks. Flag any condition that has no configured source before running it.
+- [ ] **S10. Compare the scenario with reference events.** Mark expected intervals independently on a test clip. Open one missed reference and one false match directly from the comparison and inspect the corresponding traces.
+- [ ] **S11. Save the scenario that produced a result.** Store its revision with the video analysis, participating track IDs and evidence times. Change the draft, rerun it and reopen the earlier trace with its original rule.
+
+### Worked scenario: school bus stop arm
+
+Use the same editor to build a second scenario with two roles: a school bus stops, its stop arm extends, and a car passes while the bus is stopped and the arm is out. Record the passing vehicle and the evidence for the sequence. Attach a plate reading when one is available. E1–E2 can supply fixtures for S1–S8; E3–E5 supply observation sources for S9. Plate recognition is an optional output for this scenario.
 
 - [ ] **E1. Annotate a reference event on a timeline.** Mark the bus, the car, the interval when the bus is stopped, the interval when its arm is extended and the instant the car passes. Reopen the annotations and jump to each marked time. This step can start alongside V1.
 - [ ] **E2. Compose an event from annotated observations.** Apply a saved rule to the E1 timeline. With the same actors and observations, move the pass from inside the active interval to just after retraction. Only the first timeline should produce a candidate.
@@ -106,4 +124,4 @@ Start with models whose expected behavior can be checked by hand. Weight-space p
 
 Use the check beside each task to decide when it is complete. Repeat the clean Windows acceptance run when a new workflow reaches export: external weights (06), custom architectures (22), tabular models (28–30) and agent-generated models (40–41). Include the existing classification and detection checks in each of those runs. Select candidates using validation data and reserve the held-out test set for the final comparison.
 
-For video, add a clean Windows check at V6 for playback of a saved analysis and at E10–E11 for export and scoring of a complete bus event. Use a paired negative clip in which the same car passes after the arm retracts.
+For video, check saved playback at V6. On clean Windows, use the same editor to build and replay a parcel scenario and the school bus scenario. At S10–S11 check the event counts and saved rule revisions. At E10–E11 verify the exported bus event against a paired negative clip in which the same car passes after the arm retracts.
