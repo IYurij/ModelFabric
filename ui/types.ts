@@ -1,4 +1,5 @@
 export type Mode = "classification" | "detection";
+export type WeightSource = { filename: string; sha256: string };
 export type Goal = { metric: string; label: number | null; target: number };
 export type Project = {
   template?: string;
@@ -47,6 +48,7 @@ export type Run = {
   parity?: { frames: number };
 };
 export type Detail = {
+  imported_weights: WeightSource[];
   version: string;
   practice_ids: string[];
   project: Project;
@@ -80,6 +82,8 @@ export type CountLink = {
   predicted?: number;
 };
 export type Result = {
+  architecture: string;
+  source_weights: WeightSource | null;
   training_summary: {
     completed_epochs: number;
     selected_epoch: number | null;
@@ -103,6 +107,10 @@ export type Result = {
 export const modes = {
   classification: "Classification",
   detection: "Object detection",
+};
+export const architectureNames: Record<string, string> = {
+  resnet18: "ResNet-18",
+  fasterrcnn_resnet50_fpn: "Faster R-CNN ResNet-50 FPN",
 };
 export const status: Record<string, string> = {
   training: "Training",

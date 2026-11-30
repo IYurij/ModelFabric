@@ -23,7 +23,7 @@ Open **http://127.0.0.1:8790**. Use `-Port 8791` for a different port. If the lo
 
 The launcher creates a virtual environment, installs pinned dependencies and builds the interface. To train on a compatible NVIDIA GPU, launch with `.\Start-ModelFabric.ps1`. The launcher selects PyTorch with CUDA 12.8 when it finds `nvidia-smi`. Initial setup and the first pretrained-weight download need an internet connection. Use the same launch command on subsequent runs to reuse the installed dependencies and cached weights.
 
-The bearing examples are generated locally. Training downloads the starter weights from Torchvision. Those weights can have terms specific to their training datasets. [Torchvision model and weight documentation](https://docs.pytorch.org/vision/stable/models.html#general-information-on-pre-trained-weights)
+The bearing examples are generated locally. By default, training uses Torchvision starter weights. Those weights can have terms specific to their training datasets. [Torchvision model and weight documentation](https://docs.pytorch.org/vision/stable/models.html#general-information-on-pre-trained-weights)
 
 ## Try annotation
 
@@ -44,6 +44,12 @@ Open **Browse images** to see up to 48 thumbnails per page. Search by filename a
 5. In **Training**, choose the number of epochs and device. Track loss and validation performance. The best checkpoint is selected by accuracy for classification or mAP for detection. Training continues in a separate process when you close the tab. One compute job runs at a time.
 6. In **Evaluate & export**, inspect the confusion matrix or detection overlays. Tune the detector threshold on validation data, then lock settings for the test set. After ONNX Runtime verification, download the ZIP containing PyTorch weights, the ONNX model, class names, preprocessing metadata, metrics and a standalone HTML report.
 
+## Fine-tune a classifier offline
+
+Save the official weights before going offline. In a classification project, open **Training → Training settings → Starting weights**, choose **Import a local weights file…** and select the 1,000-class Torchvision ResNet-18 state dictionary from disk. [Official ResNet-18 weights](https://download.pytorch.org/models/resnet18-f37072fd.pth)
+
+ModelFabric checks the file and saves a project copy. The selected filename and SHA-256 identify that copy. When you reopen the project, select it again under **Starting weights**. Training reuses its backbone and creates a fresh output layer for your project classes. **Try an image**, validation and ONNX export use the experiment’s best checkpoint. The results and export identify the imported file by name and checksum.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -61,6 +67,8 @@ Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. De
 For an observed first-session check, give a new user their own labeled or labelable images and two tasks, without explaining the controls: “Train a model for your images” and “Show me one prediction the model got wrong.” Then ask “How many images was that result based on?” If the model made no observed errors, ask the participant to show how they determined that. Record where the participant needed help; automated acceptance checks cover the software workflow only.
 
 After setup, run `.\.venv\Scripts\python tests\acceptance.py`. The check creates separate synthetic datasets under `.verify`, trains both models and verifies their exported archives. You can inspect the saved reports and models afterwards.
+
+To verify offline classification, run `.\.venv\Scripts\python tests\offline_import.py C:\path\to\resnet18-f37072fd.pth`. This uses the bearing example, an empty pretrained-weight cache and a Python network guard covering the test and its workers. It checks the imported backbone before training, predicts on a separate image and verifies the ONNX export.
 
 ## License
 

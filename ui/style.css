@@ -1420,3 +1420,6 @@ progress {
   background: #232a26;
   border-radius: 8px;
 }
+.checksum {
+  overflow-wrap: anywhere;
+}

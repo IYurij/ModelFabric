@@ -105,6 +105,10 @@ def report(folder, snap, result, parity):
         parts.append(
             f"<p>{esc(label)} · {metrics[k]} · target {metric_value(g['target'], k)}, actual {metric_value(g['actual'], k)} · {status}</p>"
         )
+    if source := snap.get("source_weights"):
+        parts.append(
+            f"<p>Starting weights: {esc(source['filename'])} · SHA-256: <code>{esc(source['sha256'])}</code></p>"
+        )
     parts.append(
         "<h2>Classes</h2><table><tr><th>Class</th><th>Precision</th><th>Recall</th><th>F1</th><th>Examples</th></tr>"
     )
@@ -193,7 +197,7 @@ def english_archive(folder, parity, legacy_example):
     return out
 
 
-def export_model(net, folder, snap, result):
+def export_model(net, folder, snap, result, architecture):
     mode = snap["project"]["mode"]
     detector = mode == "detection"
     size = 640 if detector else 224
@@ -248,7 +252,7 @@ def export_model(net, folder, snap, result):
         frames=len(tensors), provider="CPUExecutionProvider", empty_case=empty_method
     )
     meta = dict(
-        architecture="fasterrcnn_resnet50_fpn" if detector else "resnet18",
+        architecture=architecture,
         mode=mode,
         input={
             "name": "image",
@@ -281,6 +285,8 @@ def export_model(net, folder, snap, result):
         verification=parity,
     )
     report(folder, snap, result, parity)
+    if "source_weights" in snap:
+        meta["source_weights"] = snap["source_weights"]
     tmp = folder / "bundle.tmp"
     with zipfile.ZipFile(tmp, "w") as archive:
         for name in ("best.pt", "model.onnx", "report.html", "test.json", "val.json"):

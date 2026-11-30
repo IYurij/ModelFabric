@@ -18,8 +18,10 @@ from .sample import _render_bearing, sample_data, practice_frames, check_practic
 from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
 from .store import (
+    BUILTIN_ARCHITECTURES,
     MEDIA,
     RUNS,
+    WEIGHTS,
     db,
     dump,
     get,
@@ -235,6 +237,13 @@ def detail(key: str):
         images = [m for m in media if m["kind"] == "image" and not m["excluded"]]
         split = split_data(p, images)
         return dict(
+            imported_weights=[
+                dict(row)
+                for row in con.execute(
+                    "select filename,sha256 from imported_weights where project=? order by rowid desc",
+                    (key,),
+                )
+            ],
             practice_ids=list(practice_frames(p, media)),
             version=dataset_version(p, images, split["parts"]),
             project=p,
@@ -368,10 +377,25 @@ def annotate(key: str, data: Annotation):
         return m
 
 
+@app.post("/api/projects/{key}/weights")
+def upload_weights(key: str, file: UploadFile = File(...)):
+    from .weights import import_weights
+
+    return import_weights(key, file)
+
+
+@app.post("/api/projects/{key}/weights/resnet18/download")
+def download_project_weights(key: str):
+    from .weights import download_resnet18
+
+    return download_resnet18(key)
+
+
 class Training(BaseModel):
     epochs: int = Field(default=5, ge=1, le=500)
     device: Literal["auto", "cpu"] = "auto"
     seed: int = Field(default=42, ge=0, le=2147483647)
+    weights_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
 
 
 def launch(con, r, action):
@@ -413,12 +437,29 @@ def train(key: str, config: Training):
         split = split_data(p, media)
         check(not split["errors"], " ".join(split["errors"]))
         snap = dict(project=p, media=media, parts=split["parts"])
+        if config.weights_sha256 is not None:
+            check(
+                p["mode"] == "classification",
+                "Imported ResNet-18 weights require classification.",
+            )
+            source = con.execute(
+                "select filename,sha256 from imported_weights where project=? and sha256=?",
+                (key, config.weights_sha256),
+            ).fetchone()
+            check(source is not None, "Select weights imported into this project.")
+            check(
+                (WEIGHTS / key / (source["sha256"] + ".pth")).is_file(),
+                "The project copy is missing. Import the weights file again.",
+            )
+            snap["source_weights"] = dict(source)
         version = dataset_version(p, media, split["parts"])
         r = dict(
             id=uid(),
             project=key,
             created=now(),
             version=version,
+            architecture=BUILTIN_ARCHITECTURES[p["mode"]],
+            source_weights=snap.get("source_weights"),
             status="training",
             history=[],
             config=config.model_dump(),
@@ -483,6 +524,11 @@ def results(key: str, part: Literal["val", "test"]):
     if not path.exists():
         raise KeyError(key)
     result = read_file(path)
+    # Runs predating architecture metadata used exactly one architecture per task.
+    result["architecture"] = run.get(
+        "architecture", BUILTIN_ARCHITECTURES[result["mode"]]
+    )
+    result["source_weights"] = run.get("source_weights")
     if project.get("template") == "legacy-bearing":
         translate_snapshot(read_file(path.parent / "snapshot.json"), result)
     from .metrics import correct_frames, explain
@@ -540,6 +586,7 @@ def try_image(key: str, image: UploadFile = File(...)):
 
     return preview_image(
         folder / "best.pt",
+        run.get("architecture", BUILTIN_ARCHITECTURES[snap["project"]["mode"]]),
         snap["project"],
         read_file(folder / "val.json")["threshold"],
         image.file,

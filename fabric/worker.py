@@ -1,12 +1,22 @@
+import hashlib
 import sys
 import traceback
 
-from .store import RUNS, db, get, read_file, update_run, write_file
+from .store import (
+    BUILTIN_ARCHITECTURES,
+    RUNS,
+    WEIGHTS,
+    db,
+    get,
+    read_file,
+    update_run,
+    write_file,
+)
 
 
 def run(key, action):
     import torch
-    from .learning import evaluate, model_for, train_epoch
+    from .learning import evaluate, model_for, restore_model, train_epoch
 
     folder = RUNS / key
     snap = read_file(folder / "snapshot.json")
@@ -25,9 +35,27 @@ def run(key, action):
     generator = torch.Generator().manual_seed(cfg["seed"])
     p = snap["project"]
     mode = p["mode"]
-    net = model_for(mode, len(p["classes"]), True).to(device)
+    architecture = r.get("architecture", BUILTIN_ARCHITECTURES[mode])
+    count = len(p["classes"])
     best = folder / "best.pt"
     if action == "train":
+        source = r.get("source_weights")
+        if source is None:
+            net = model_for(architecture, count, pretrained=True)
+        else:
+            with (WEIGHTS / r["project"] / (source["sha256"] + ".pth")).open(
+                "rb"
+            ) as stream:
+                if (
+                    hashlib.file_digest(stream, "sha256").hexdigest()
+                    != source["sha256"]
+                ):
+                    raise ValueError(
+                        "The project weights copy has changed. Import the file again."
+                    )
+                stream.seek(0)
+                net = model_for(architecture, count, imported=stream)
+        net = net.to(device)
         optimizer = torch.optim.AdamW(net.parameters(), lr=0.0001)
         train_ids = set(snap["parts"]["train"])
         items = [m for m in snap["media"] if m["id"] in train_ids]
@@ -65,7 +93,7 @@ def run(key, action):
             )
         update_run(key, status="ready")
         return
-    net.load_state_dict(torch.load(best, map_location=device, weights_only=True))
+    net = restore_model(architecture, count, best).to(device)
     part = "val" if action == "validate" else "test"
     result = evaluate(net, snap, part, r["threshold"], device)
     if action == "validate":
@@ -88,7 +116,7 @@ def run(key, action):
     else:
         from .export import export_model
 
-        parity = export_model(net, folder, snap, result)
+        parity = export_model(net, folder, snap, result, architecture)
         update_run(key, status="exported", parity=parity)
 
 

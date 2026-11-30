@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(os.environ.get("MODELFABRIC_DATA", "workspace")).resolve()
 MEDIA = ROOT / "media"
 RUNS = ROOT / "runs"
+WEIGHTS = ROOT / "weights"
+BUILTIN_ARCHITECTURES = {
+    "classification": "resnet18",
+    "detection": "fasterrcnn_resnet50_fpn",
+}
 for folder in (MEDIA, RUNS):
     folder.mkdir(parents=True, exist_ok=True)
 
@@ -39,6 +44,9 @@ def init():
         create table if not exists runs(
             id text primary key, project text not null references projects(id),
             data text not null);
+        create table if not exists imported_weights(
+            project text not null references projects(id), sha256 text not null,
+            filename text not null, primary key(project, sha256));
         """)
 
 

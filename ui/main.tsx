@@ -481,7 +481,7 @@ function App() {
                   ) : step === 2 ? (
                     <Annotator {...stageProps} />
                   ) : step === 3 ? (
-                    <Training {...stageProps} />
+                    <Training key={current.project.id} {...stageProps} />
                   ) : (
                     <Evaluation {...stageProps} />
                   )}

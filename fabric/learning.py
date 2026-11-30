@@ -1,6 +1,7 @@
 import base64
 import io
 import math
+import pickle
 import threading
 import os
 import time
@@ -23,10 +24,49 @@ from torchvision.transforms.functional import normalize, pil_to_tensor
 from .metrics import summarize
 
 
-def model_for(mode, count, pretrained):
-    if mode == "classification":
-        net = resnet18(weights=ResNet18_Weights.DEFAULT if pretrained else None)
+def imported_resnet18(stream):
+    try:
+        state = torch.load(stream, map_location="cpu", weights_only=True)
+    except (
+        RuntimeError,
+        ValueError,
+        EOFError,
+        OSError,
+        pickle.UnpicklingError,
+        IndexError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ) as exc:
+        raise ValueError(
+            "Cannot read this weights file. Choose a PyTorch tensor state dictionary."
+        ) from exc
+    if not isinstance(state, dict) or not all(
+        isinstance(v, torch.Tensor) for v in state.values()
+    ):
+        raise ValueError(
+            "Choose a plain tensor state dictionary for a 1,000-class ResNet-18."
+        )
+    net = resnet18(weights=None)
+    try:
+        net.load_state_dict(state, strict=True)
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(
+            "These weights do not match the 1,000-class Torchvision ResNet-18."
+        ) from exc
+    return net
+
+
+def model_for(architecture, count, pretrained=False, imported=None):
+    if architecture == "resnet18":
+        net = (
+            imported_resnet18(imported)
+            if imported is not None
+            else resnet18(weights=ResNet18_Weights.DEFAULT if pretrained else None)
+        )
         net.fc = nn.Linear(net.fc.in_features, count)
+    elif architecture != "fasterrcnn_resnet50_fpn":
+        raise ValueError(f"Unsupported model architecture: {architecture}")
     elif not pretrained:
         # Recreate the COCO backbone's frozen normalization without fetching its initial weights.
         from torchvision.models.detection import FasterRCNN
@@ -52,6 +92,12 @@ def model_for(mode, count, pretrained):
             net.roi_heads.box_predictor.cls_score.in_features, count + 1
         )
     return net
+
+
+def restore_model(architecture, count, weights):
+    net = model_for(architecture, count)
+    net.load_state_dict(torch.load(weights, weights_only=True, map_location="cpu"))
+    return net.eval()
 
 
 def prepare(im, mode):
@@ -119,7 +165,7 @@ _preview_lock = threading.Lock()
 
 
 @torch.inference_mode()
-def preview_image(weights, project, threshold, stream):
+def preview_image(weights, architecture, project, threshold, stream):
     with _preview_lock:
         try:
             with Image.open(stream) as src:
@@ -128,8 +174,7 @@ def preview_image(weights, project, threshold, stream):
             raise ValueError("Choose a readable image file.") from exc
         mode = project["mode"]
         batch, geometry = prepare(image, mode)
-        net = model_for(mode, len(project["classes"]), False).eval()
-        net.load_state_dict(torch.load(weights, weights_only=True, map_location="cpu"))
+        net = restore_model(architecture, len(project["classes"]), weights)
         item = dict(width=image.width, height=image.height)
         prediction = decode_prediction(net(batch[None]), mode, item, geometry)
         if mode == "detection":

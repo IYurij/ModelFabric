@@ -21,7 +21,7 @@ os.environ["TORCH_HOME"] = str(REPO / "workspace" / "cache")
 from starlette.datastructures import UploadFile
 from fabric import api, media
 from fabric.sample import bearing
-from fabric.store import RUNS, read_file
+from fabric.store import RUNS, db, get, read_file, save
 
 
 def image_upload(index):
@@ -129,6 +129,8 @@ def exercise(mode):
     else:
         item = import_detection(project, uploads)
     run = api.train(project, api.Training(epochs=1))
+    architecture = "resnet18" if mode == "classification" else "fasterrcnn_resnet50_fpn"
+    assert run["architecture"] == architecture
     run_id = run["id"]
     folder = RUNS / run_id
     snapshot = (folder / "snapshot.json").read_bytes()
@@ -141,6 +143,7 @@ def exercise(mode):
     assert snapshot == (folder / "snapshot.json").read_bytes()
     assert wait_for_worker(project, run_id)["status"] == "ready"
     validation = api.results(run_id, "val")
+    assert validation["architecture"] == architecture
     assert validation["rows"] and validation["goals"]
     # Preview the same wide image used in a validation row, before any test/export.
     original = max(
@@ -197,7 +200,9 @@ def exercise(mode):
             "report.html",
             "test.json",
         } <= set(archive.namelist())
-        verification = json.loads(archive.read("model.json"))["verification"]
+        manifest = json.loads(archive.read("model.json"))
+        assert manifest["architecture"] == architecture
+        verification = manifest["verification"]
         assert b"<html lang='en'>" in archive.read("report.html")
         assert api.results(run_id, "test")["explanation"][
             "headline"
@@ -209,6 +214,19 @@ def exercise(mode):
     if mode == "classification":
         assert sum(map(sum, validation["matrix"])) == len(validation["rows"])
     assert read_file(folder / "test.json")["goals"]
+    # Reopen the same experiment with the metadata layout used by older releases.
+    test_result = api.results(run_id, "test")
+    assert test_result["architecture"] == architecture
+    with (media.MEDIA / source["file"]).open("rb") as image:
+        final_prediction = api.try_image(run_id, UploadFile(image, filename="unseen.png"))
+    with db() as con:
+        historical = get(con, "runs", run_id)
+        assert historical.pop("architecture") == architecture
+        save(con, "runs", historical)
+    assert api.results(run_id, "test") == test_result
+    with (media.MEDIA / source["file"]).open("rb") as image:
+        historical_prediction = api.try_image(run_id, UploadFile(image, filename="unseen.png"))
+    assert historical_prediction == final_prediction
 
 
 def check_practice_project(mode):
