@@ -63,7 +63,7 @@ def exercise(reference):
     with reference.open("rb") as stream:
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     assert source == {"filename": original.name, "sha256": checksum}
-    assert api.detail(project)["imported_weights"] == [source]
+    assert api.detail(project)["imported_weights"] == [dict(source, architecture="resnet18")]
     local = WEIGHTS / project / (checksum + ".pth")
     with local.open("rb") as stream:
         net = model_for("resnet18", 2, imported=stream)

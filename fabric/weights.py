@@ -5,7 +5,7 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
 
-from .store import ROOT, WEIGHTS, db, get
+from .store import CLASSIFIERS, ROOT, WEIGHTS, db, get
 
 RESNET18_FILE = "resnet18-f37072fd.pth"
 RESNET18_URL = "https://download.pytorch.org/models/" + RESNET18_FILE
@@ -16,13 +16,16 @@ def check_classification(project_id):
     with db() as con:
         project = get(con, "projects", project_id)
     if project["mode"] != "classification":
-        raise ValueError("ResNet-18 weights require a classification project.")
+        raise ValueError("Classifier weights require a classification project.")
 
 
-def import_weights(project_id, upload):
+def import_weights(project_id, upload, architecture="resnet18"):
     check_classification(project_id)
     return save_weights(
-        project_id, Path(upload.filename or "weights.pth").name, upload.file
+        project_id,
+        Path(upload.filename or "weights.pth").name,
+        upload.file,
+        architecture=architecture,
     )
 
 
@@ -49,8 +52,13 @@ def download_resnet18(project_id):
         ) from exc
 
 
-def save_weights(project_id, filename, source, expected_digest=None):
-    from .learning import imported_resnet18
+def save_weights(
+    project_id, filename, source, expected_digest=None, architecture="resnet18"
+):
+    from .learning import imported_classifier
+
+    if architecture not in CLASSIFIERS:
+        raise ValueError("Choose a supported classifier architecture.")
 
     folder = WEIGHTS / project_id
     folder.mkdir(parents=True, exist_ok=True)
@@ -67,11 +75,11 @@ def save_weights(project_id, filename, source, expected_digest=None):
                 "The downloaded file failed its SHA-256 check. Try downloading it again."
             )
         with path.open("rb") as stream:
-            imported_resnet18(stream)
+            imported_classifier(stream, architecture)
         with db() as con:
             con.execute("begin immediate")
             if get(con, "projects", project_id)["mode"] != "classification":
-                raise ValueError("ResNet-18 weights require a classification project.")
+                raise ValueError("Classifier weights require a classification project.")
             saved = folder / (checksum + ".pth")
             intact = False
             if saved.is_file():
@@ -82,8 +90,8 @@ def save_weights(project_id, filename, source, expected_digest=None):
             if not intact:
                 path.replace(saved)
             con.execute(
-                "insert into imported_weights values(?,?,?) on conflict(project,sha256) "
+                "insert into imported_weights(project,sha256,filename,architecture) values(?,?,?,?) on conflict(project,sha256) "
                 "do update set filename=excluded.filename",
-                (project_id, checksum, filename),
+                (project_id, checksum, filename, architecture),
             )
         return dict(filename=filename, sha256=checksum)

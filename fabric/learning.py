@@ -6,7 +6,7 @@ import threading
 import os
 import time
 
-from .store import MEDIA, ROOT
+from .store import CLASSIFIER_PREPROCESSING, CLASSIFIERS, MEDIA, ROOT
 
 os.environ.setdefault("TORCH_HOME", str(ROOT / "cache"))
 
@@ -14,7 +14,12 @@ import numpy as np
 import torch
 from PIL import Image, ImageOps
 from torch import nn
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import (
+    MobileNet_V3_Small_Weights,
+    ResNet18_Weights,
+    mobilenet_v3_small,
+    resnet18,
+)
 from torchvision.models.detection import (
     FasterRCNN_ResNet50_FPN_Weights,
     fasterrcnn_resnet50_fpn,
@@ -24,7 +29,29 @@ from torchvision.transforms.functional import normalize, pil_to_tensor
 from .metrics import summarize
 
 
-def imported_resnet18(stream):
+def classifier(architecture, pretrained=False):
+    if architecture == "resnet18":
+        return resnet18(weights=ResNet18_Weights.DEFAULT if pretrained else None)
+    if architecture == "mobilenet_v3_small":
+        return mobilenet_v3_small(
+            weights=MobileNet_V3_Small_Weights.DEFAULT if pretrained else None
+        )
+    raise ValueError(f"Unsupported classifier: {architecture}")
+
+
+def output_layer(net):
+    return net.fc if hasattr(net, "fc") else net.classifier[-1]
+
+
+def replace_output(net, count):
+    layer = nn.Linear(output_layer(net).in_features, count)
+    if hasattr(net, "fc"):
+        net.fc = layer
+    else:
+        net.classifier[-1] = layer
+
+
+def load_tensors(stream):
     try:
         state = torch.load(stream, map_location="cpu", weights_only=True)
     except (
@@ -44,27 +71,30 @@ def imported_resnet18(stream):
     if not isinstance(state, dict) or not all(
         isinstance(v, torch.Tensor) for v in state.values()
     ):
-        raise ValueError(
-            "Choose a plain tensor state dictionary for a 1,000-class ResNet-18."
-        )
-    net = resnet18(weights=None)
+        raise ValueError("Choose a plain tensor state dictionary.")
+    return state
+
+
+def imported_classifier(stream, architecture):
+    state = load_tensors(stream)
+    net = classifier(architecture)
     try:
         net.load_state_dict(state, strict=True)
     except (RuntimeError, ValueError) as exc:
         raise ValueError(
-            "These weights do not match the 1,000-class Torchvision ResNet-18."
+            f"These weights do not match the selected 1,000-class Torchvision architecture ({architecture})."
         ) from exc
     return net
 
 
 def model_for(architecture, count, pretrained=False, imported=None):
-    if architecture == "resnet18":
+    if architecture in CLASSIFIERS:
         net = (
-            imported_resnet18(imported)
+            imported_classifier(imported, architecture)
             if imported is not None
-            else resnet18(weights=ResNet18_Weights.DEFAULT if pretrained else None)
+            else classifier(architecture, pretrained)
         )
-        net.fc = nn.Linear(net.fc.in_features, count)
+        replace_output(net, count)
     elif architecture != "fasterrcnn_resnet50_fpn":
         raise ValueError(f"Unsupported model architecture: {architecture}")
     elif not pretrained:
@@ -96,13 +126,15 @@ def model_for(architecture, count, pretrained=False, imported=None):
 
 def restore_model(architecture, count, weights):
     net = model_for(architecture, count)
-    net.load_state_dict(torch.load(weights, weights_only=True, map_location="cpu"))
+    net.load_state_dict(load_tensors(weights))
     return net.eval()
 
 
 def prepare(im, mode):
     if mode == "classification":
-        image = im.resize((224, 224), Image.Resampling.BILINEAR)
+        image = im.resize(
+            tuple(CLASSIFIER_PREPROCESSING["resize"]), Image.Resampling.BILINEAR
+        )
         geometry = (1, 1, 0, 0)
     else:
         ratio = 640 / max(im.size)
@@ -113,7 +145,9 @@ def prepare(im, mode):
         geometry = (w / im.width, h / im.height, dx, dy)
     x = pil_to_tensor(image).float().div_(255)
     if mode == "classification":
-        x = normalize(x, [0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+        x = normalize(
+            x, CLASSIFIER_PREPROCESSING["mean"], CLASSIFIER_PREPROCESSING["std"]
+        )
     return x, geometry
 
 
@@ -263,8 +297,10 @@ def evaluate(net, snap, part, threshold, device):
     return result
 
 
-def train_epoch(net, items, mode, device, optimizer, generator, stop):
-    net.train()
+def train_epoch(net, items, mode, device, optimizer, generator, stop, head_only=False):
+    net.train(not head_only)
+    if head_only:
+        output_layer(net).train()
     order = torch.randperm(len(items), generator=generator).tolist()
     size = 8 if mode == "classification" else 2
     losses = []

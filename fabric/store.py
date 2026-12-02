@@ -11,6 +11,14 @@ ROOT = Path(os.environ.get("MODELFABRIC_DATA", "workspace")).resolve()
 MEDIA = ROOT / "media"
 RUNS = ROOT / "runs"
 WEIGHTS = ROOT / "weights"
+CLASSIFIERS = ("resnet18", "mobilenet_v3_small")
+CLASSIFIER_PREPROCESSING = {
+    "resize": [224, 224],
+    "interpolation": "PIL bilinear",
+    "scale": "1/255",
+    "mean": [0.485, 0.456, 0.406],
+    "std": [0.229, 0.224, 0.225],
+}
 BUILTIN_ARCHITECTURES = {
     "classification": "resnet18",
     "detection": "fasterrcnn_resnet50_fpn",
@@ -47,7 +55,16 @@ def init():
         create table if not exists imported_weights(
             project text not null references projects(id), sha256 text not null,
             filename text not null, primary key(project, sha256));
+        create table if not exists bundles(
+            id text primary key, project text not null references projects(id), data text not null);
         """)
+        con.execute("begin immediate")
+        if "architecture" not in {
+            r["name"] for r in con.execute("pragma table_info(imported_weights)")
+        }:
+            con.execute(
+                "alter table imported_weights add column architecture text not null default 'resnet18'"
+            )
 
 
 def uid():

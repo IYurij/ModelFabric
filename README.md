@@ -4,7 +4,7 @@ ModelFabric is a local computer vision studio for Windows. Use its browser inter
 
 | What should the model tell you? | Project type | Starter model |
 | --- | --- | --- |
-| “Does this bearing have a crack?” Choose one label for the whole image. | Image classification | ResNet-18 |
+| “Does this bearing have a crack?” Choose one label for the whole image. | Image classification | ResNet-18 or MobileNetV3 Small |
 | “Where are the cracks?” Draw a bounding box around each defect. | Object detection | Faster R-CNN ResNet-50 FPN |
 
 For planned features and their acceptance criteria, see the [ModelFabric Roadmap](ROADMAP.md).
@@ -46,9 +46,17 @@ Open **Browse images** to see up to 48 thumbnails per page. Search by filename a
 
 ## Fine-tune a classifier offline
 
-Save the official weights before going offline. In a classification project, open **Training → Training settings → Starting weights**, choose **Import a local weights file…** and select the 1,000-class Torchvision ResNet-18 state dictionary from disk. [Official ResNet-18 weights](https://download.pytorch.org/models/resnet18-f37072fd.pth)
+Save the official weights before going offline. In a classification project, open **Training → Training settings**, choose the matching architecture, then select **Starting weights → Import a local weights file…**. Use a 1,000-class Torchvision state dictionary. [ResNet-18 weights](https://download.pytorch.org/models/resnet18-f37072fd.pth) · [MobileNetV3 Small weights](https://download.pytorch.org/models/mobilenet_v3_small-047dcff4.pth)
 
 ModelFabric checks the file and saves a project copy. The selected filename and SHA-256 identify that copy. When you reopen the project, select it again under **Starting weights**. Training reuses its backbone and creates a fresh output layer for your project classes. **Try an image**, validation and ONNX export use the experiment’s best checkpoint. The results and export identify the imported file by name and checksum.
+
+### Reuse and compare classifiers
+
+Select an experiment in **Project experiments** and choose **Start from this run** to initialize a new experiment from its best checkpoint. **Layers to train** lets you update the full network or just the final output layer. The trained output layer is reused when the class names and order match. If they differ, confirm **Use a new output layer for the project classes** before training.
+
+To move a classifier to another installation, import its exported ZIP under **Starting weights** in a classification project. **Try an image** uses the bundled class order and preprocessing immediately, even before labeling data in the destination project.
+
+After two runs on the same dataset snapshot, open **Compare experiments** in Training. Compare accuracy, starting weights and training time. Choose a validation image with differing predictions to see both labels beside the original. Older runs show training time as **Not recorded**.
 
 ## Storage and metrics
 
@@ -63,6 +71,8 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\reuse_models.py` to check both classifiers, layer updates, checkpoint reuse, class-order validation, ONNX verification and ZIP prediction parity in fresh storage. The first run downloads the two official reference files if needed.
 
 For an observed first-session check, give a new user their own labeled or labelable images and two tasks, without explaining the controls: “Train a model for your images” and “Show me one prediction the model got wrong.” Then ask “How many images was that result based on?” If the model made no observed errors, ask the participant to show how they determined that. Record where the participant needed help; automated acceptance checks cover the software workflow only.
 

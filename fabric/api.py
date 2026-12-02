@@ -19,6 +19,7 @@ from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
 from .store import (
     BUILTIN_ARCHITECTURES,
+    CLASSIFIERS,
     MEDIA,
     RUNS,
     WEIGHTS,
@@ -231,16 +232,26 @@ def detail(key: str):
         p = get(con, "projects", key)
         media = records(con, "media", key)
         runs = [live_run(con, r) for r in reversed(records(con, "runs", key))]
+        for run in runs:
+            if (
+                p["mode"] == "classification"
+                and "classes" not in run
+                and run["best"] is not None
+            ):
+                run["classes"] = snapshot_classes(
+                    run["id"], p.get("template") == "legacy-bearing"
+                )
         if p.get("template") == "legacy-bearing":
             for run in runs:
                 run["dataset_version"] = legacy_dataset_version(run["id"])
         images = [m for m in media if m["kind"] == "image" and not m["excluded"]]
         split = split_data(p, images)
         return dict(
+            bundles=records(con, "bundles", key),
             imported_weights=[
                 dict(row)
                 for row in con.execute(
-                    "select filename,sha256 from imported_weights where project=? order by rowid desc",
+                    "select filename,sha256,architecture from imported_weights where project=? order by rowid desc",
                     (key,),
                 )
             ],
@@ -378,10 +389,49 @@ def annotate(key: str, data: Annotation):
 
 
 @app.post("/api/projects/{key}/weights")
-def upload_weights(key: str, file: UploadFile = File(...)):
+def upload_weights(
+    key: str,
+    file: UploadFile = File(...),
+    architecture: Literal["resnet18", "mobilenet_v3_small"] = "resnet18",
+):
     from .weights import import_weights
 
-    return import_weights(key, file)
+    return import_weights(key, file, architecture)
+
+
+@lru_cache(maxsize=256)
+def snapshot_classes(run_id, legacy):
+    snap = read_file(RUNS / run_id / "snapshot.json")
+    if legacy:
+        translate_snapshot(snap)
+    return snap["project"]["classes"]
+
+
+@app.post("/api/projects/{key}/bundles")
+def upload_bundle(key: str, file: UploadFile = File(...)):
+    from .bundles import import_bundle
+
+    return import_bundle(key, file)
+
+
+@app.post("/api/projects/{key}/bundles/{bundle_id}/preview/image")
+def preview_bundle(key: str, bundle_id: str, image: UploadFile = File(...)):
+    from .learning import preview_image
+
+    with db() as con:
+        row = con.execute(
+            "select data from bundles where project=? and id=?", (key, bundle_id)
+        ).fetchone()
+        if row is None:
+            raise KeyError(bundle_id)
+        bundle = json.loads(row["data"])
+    return preview_image(
+        WEIGHTS / key / (bundle_id + ".pt"),
+        bundle["architecture"],
+        dict(mode="classification", classes=bundle["classes"]),
+        0.5,
+        image.file,
+    )
 
 
 @app.post("/api/projects/{key}/weights/resnet18/download")
@@ -396,6 +446,13 @@ class Training(BaseModel):
     device: Literal["auto", "cpu"] = "auto"
     seed: int = Field(default=42, ge=0, le=2147483647)
     weights_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
+    architecture: (
+        Literal["resnet18", "mobilenet_v3_small", "fasterrcnn_resnet50_fpn"] | None
+    ) = None
+    parent_run: str | None = None
+    bundle_id: str | None = None
+    replace_head: bool = False
+    layers: Literal["full", "output"] = "full"
 
 
 def launch(con, r, action):
@@ -437,28 +494,95 @@ def train(key: str, config: Training):
         split = split_data(p, media)
         check(not split["errors"], " ".join(split["errors"]))
         snap = dict(project=p, media=media, parts=split["parts"])
+        architecture = config.architecture or BUILTIN_ARCHITECTURES[p["mode"]]
+        classification = p["mode"] == "classification"
+        check(
+            architecture in CLASSIFIERS
+            if classification
+            else architecture == BUILTIN_ARCHITECTURES["detection"],
+            "Choose an architecture for this task.",
+        )
+        check(
+            sum(
+                x is not None
+                for x in (config.weights_sha256, config.bundle_id, config.parent_run)
+            )
+            <= 1,
+            "Choose one source of starting weights.",
+        )
+        check(
+            classification
+            or not (config.bundle_id or config.parent_run or config.layers == "output"),
+            "These training options require classification.",
+        )
+        if config.parent_run is not None:
+            parent = get(con, "runs", config.parent_run)
+            check(
+                parent["project"] == key
+                and parent["best"] is not None
+                and parent["status"] not in ACTIVE,
+                "Choose a completed checkpoint in this project.",
+            )
+            check(
+                parent.get("architecture", "resnet18") == architecture,
+                "Select the architecture of the source run.",
+            )
+            source_classes = snapshot_classes(
+                parent["id"], p.get("template") == "legacy-bearing"
+            )
+            check(
+                (RUNS / parent["id"] / "best.pt").is_file(),
+                "The source checkpoint is missing.",
+            )
+        if config.bundle_id is not None:
+            row = con.execute(
+                "select data from bundles where id=? and project=?",
+                (config.bundle_id, key),
+            ).fetchone()
+            check(row is not None, "Select a ZIP imported into this project.")
+            bundle = json.loads(row["data"])
+            check(
+                bundle["architecture"] == architecture,
+                "Select the architecture of the imported ZIP.",
+            )
+            source_classes = bundle["classes"]
+            check(
+                (WEIGHTS / key / (bundle["id"] + ".pt")).is_file(),
+                "The imported checkpoint is missing.",
+            )
+        if config.parent_run is not None or config.bundle_id is not None:
+            check(
+                source_classes == p["classes"] or config.replace_head,
+                "Class names or their order differ. Choose a new output layer.",
+            )
+            snap["source_classes"] = source_classes
         if config.weights_sha256 is not None:
             check(
                 p["mode"] == "classification",
-                "Imported ResNet-18 weights require classification.",
+                "Imported classifier weights require classification.",
             )
             source = con.execute(
-                "select filename,sha256 from imported_weights where project=? and sha256=?",
+                "select filename,sha256,architecture from imported_weights where project=? and sha256=?",
                 (key, config.weights_sha256),
             ).fetchone()
             check(source is not None, "Select weights imported into this project.")
             check(
+                source["architecture"] == architecture,
+                "The selected weights do not match this architecture.",
+            )
+            check(
                 (WEIGHTS / key / (source["sha256"] + ".pth")).is_file(),
                 "The project copy is missing. Import the weights file again.",
             )
-            snap["source_weights"] = dict(source)
+            snap["source_weights"] = {k: source[k] for k in ("filename", "sha256")}
         version = dataset_version(p, media, split["parts"])
         r = dict(
             id=uid(),
             project=key,
             created=now(),
             version=version,
-            architecture=BUILTIN_ARCHITECTURES[p["mode"]],
+            architecture=architecture,
+            classes=p["classes"],
             source_weights=snap.get("source_weights"),
             status="training",
             history=[],

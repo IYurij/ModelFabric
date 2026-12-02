@@ -13,12 +13,12 @@ type Prediction = {
 };
 
 export function TryImage({
-  run,
+  endpoint,
   mode,
   bearingExample,
   disabled,
 }: {
-  run: string;
+  endpoint: string;
   mode: Mode;
   bearingExample: boolean;
   disabled: boolean;
@@ -37,7 +37,7 @@ export function TryImage({
     form.append("image", file);
     try {
       setPrediction(
-        await api<Prediction>("runs/" + run + "/preview/image", "POST", form),
+        await api<Prediction>(endpoint, "POST", form),
       );
     } catch (e) {
       setError(

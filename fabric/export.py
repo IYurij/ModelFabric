@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 from torch import nn
 from .learning import load_image
 from .metrics import explain, iou
-from .store import MEDIA, dump, read_file
+from .store import CLASSIFIER_PREPROCESSING, MEDIA, dump, read_file
 
 
 class Portable(nn.Module):
@@ -270,13 +270,7 @@ def export_model(net, folder, snap, result, architecture):
             "inverse": "clip x=(x-dx)*W/w, y=(y-dy)*H/h to original image bounds",
         }
         if detector
-        else {
-            "resize": [224, 224],
-            "interpolation": "PIL bilinear",
-            "scale": "1/255",
-            "mean": [0.485, 0.456, 0.406],
-            "std": [0.229, 0.224, 0.225],
-        },
+        else CLASSIFIER_PREPROCESSING,
         outputs=names,
         semantics="xyxy in padded input pixels; label 1..K; keep score >= threshold"
         if detector

@@ -1,6 +1,6 @@
 # ModelFabric Roadmap
 
-ModelFabric supports fine-tuning pretrained models for image classification and object detection. Classification projects can also fine-tune an imported ResNet-18 offline. The next milestone is a second classifier architecture.
+ModelFabric supports fine-tuning pretrained models for image classification and object detection. Classification projects can train ResNet-18 or MobileNetV3 Small, reuse checkpoints and compare experiments. The next milestone is building a custom architecture.
 
 Follow the numbered steps in the recommended order. Each checkbox describes one change and a check you can run. The [whole-video analysis](#analyze-a-whole-video), [event scenario builder](#event-scenario-builder) and [tabular modeling](#add-tabular-data-and-classical-machine-learning) sections also identify where work can start independently.
 
@@ -17,14 +17,14 @@ Use an official Torchvision ResNet-18 state dictionary downloaded to disk as the
 
 ## Choose and reuse models
 
-- [ ] **07. Add MobileNetV3 Small as a second classifier.** Train it on a small fixture and check its output class count. Run the existing ResNet-18 check alongside it. <a name="step-07"></a>
-- [ ] **08. Add an architecture picker.** Train ResNet-18 and MobileNet on the same project. Verify that each experiment shows the selected architecture in its history. <a name="step-08"></a>
-- [ ] **09. Support external MobileNet weights through export.** Import the matching state dictionary and verify its ONNX predictions. Select a ResNet file for MobileNet and check the compatibility message. <a name="step-09"></a>
-- [ ] **10. Add “Start from this run.”** Start a new experiment from a previous run's best weights. Verify that it gets its own history and that the original run still reproduces its predictions. <a name="step-10"></a>
-- [ ] **11. Check class names and order when reusing weights.** Retain the trained output layer when both match. Reorder or replace a class and verify that the UI explains the change and offers a new output layer. <a name="step-11"></a>
-- [ ] **12. Import a ModelFabric export ZIP.** On a second installation, restore the architecture, classes and preprocessing. Compare the prediction on the same image with the original run. <a name="step-12"></a>
-- [ ] **13. Choose which layers to fine-tune.** Offer output-layer-only and full-network training. Compare parameters before and after one epoch to verify that the selected layers update. <a name="step-13"></a>
-- [ ] **14. Compare two runs on one dataset snapshot.** Show architecture, weight source, validation results and training time side by side. Open an image on which the predictions differ, or show that all predictions agree. <a name="step-14"></a>
+- [x] **07. Add MobileNetV3 Small as a second classifier.** Train it on a small fixture and check its output class count. Run the existing ResNet-18 check alongside it. <a name="step-07"></a>
+- [x] **08. Add an architecture picker.** Train ResNet-18 and MobileNet on the same project. Verify that each experiment shows the selected architecture in its history. <a name="step-08"></a>
+- [x] **09. Support external MobileNet weights through export.** Import the matching state dictionary and verify its ONNX predictions. Select a ResNet file for MobileNet and check the compatibility message. <a name="step-09"></a>
+- [x] **10. Add “Start from this run.”** Start a new experiment from a previous run's best weights. Verify that it gets its own history and that the original run still reproduces its predictions. <a name="step-10"></a>
+- [x] **11. Check class names and order when reusing weights.** Retain the trained output layer when both match. Reorder or replace a class and verify that the UI explains the change and offers a new output layer. <a name="step-11"></a>
+- [x] **12. Import a ModelFabric export ZIP.** On a second installation, restore the architecture, classes and preprocessing. Compare the prediction on the same image with the original run. <a name="step-12"></a>
+- [x] **13. Choose which layers to fine-tune.** Offer output-layer-only and full-network training. Compare parameters before and after one epoch to verify that the selected layers update. <a name="step-13"></a>
+- [x] **14. Compare two runs on one dataset snapshot.** Show architecture, weight source, validation results and training time side by side. Open an image on which the predictions differ, or show that all predictions agree. <a name="step-14"></a>
 
 ## Build a custom architecture
 

@@ -17,6 +17,7 @@ import {
   date,
   file,
   metricNames,
+  ModelBundle,
   percent,
   Result,
   Row,
@@ -28,6 +29,7 @@ import {
 } from "./types";
 import { TryImage } from "./try-image";
 import { Split } from "./workspace";
+import { CompareRuns } from "./compare-runs";
 
 function History({ r }: { r: Run }) {
   const hasValidationLoss = r.history[0]?.validation_loss != null;
@@ -93,13 +95,36 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
   const [epochs, setEpochs] = useState(5),
     [device, setDevice] = useState("auto"),
     [seed, setSeed] = useState(42),
+    [architecture, setArchitecture] = useState(
+      d.project.mode === "classification"
+        ? "resnet18"
+        : "fasterrcnn_resnet50_fpn",
+    ),
+    [layers, setLayers] = useState("full"),
+    [replaceHead, setReplaceHead] = useState(false),
     [weights, setWeights] = useState(""),
     [weightStatus, setWeightStatus] = useState(""),
     [weightError, setWeightError] = useState(""),
     [id, setId] = useState(runId);
   const weightsPicker = useRef<HTMLInputElement>(null);
-  const selectedWeights = d.imported_weights.find((source) => source.sha256 === weights);
-  const needsWeights = !!weights && !selectedWeights;
+  const settings = useRef<HTMLDetailsElement>(null);
+  const selectedWeights = d.imported_weights.find(
+    (source) => source.sha256 === weights,
+  );
+  const parent = d.runs.find((x) => weights === "run-" + x.id);
+  const bundle = d.bundles.find((x) => weights === "zip-" + x.id);
+  const sourceClasses = parent?.classes ?? bundle?.classes;
+  const mismatch =
+    sourceClasses &&
+    JSON.stringify(sourceClasses) !== JSON.stringify(d.project.classes);
+  const needsWeights =
+    (!!weights && !selectedWeights && !parent && !bundle) ||
+    (mismatch && !replaceHead);
+  const changeSource = (value: string) => {
+    setWeights(value);
+    setReplaceHead(false);
+    setWeightError("");
+  };
   const importWeights = async (file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -107,12 +132,29 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
     setWeightStatus("Checking " + file.name + "…");
     await act(async () => {
       try {
-        const source = await api<WeightSource>(
-          "projects/" + d.project.id + "/weights", "POST", form,
-        );
-        setWeights(source.sha256);
+        if (weights === "import-zip") {
+          const source = await api<ModelBundle>(
+            "projects/" + d.project.id + "/bundles",
+            "POST",
+            form,
+          );
+          setArchitecture(source.architecture);
+          changeSource("zip-" + source.id);
+        } else {
+          const source = await api<WeightSource>(
+            "projects/" +
+              d.project.id +
+              "/weights?architecture=" +
+              architecture,
+            "POST",
+            form,
+          );
+          changeSource(source.sha256);
+        }
       } catch (error) {
-        setWeightError(error instanceof Error ? error.message : "Could not import weights.");
+        setWeightError(
+          error instanceof Error ? error.message : "Could not import weights.",
+        );
         throw error;
       }
     }, "Weights verified and saved to this project");
@@ -126,6 +168,24 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
         <section className="panel">
           <History r={r} />
           <div className="actions">
+            {d.project.mode === "classification" &&
+              r.best != null &&
+              !active(r) && (
+                <button
+                  className="soft"
+                  disabled={busy}
+                  onClick={() => {
+                    setArchitecture(r.architecture ?? "resnet18");
+                    changeSource("run-" + r.id);
+                    if (settings.current) {
+                      settings.current.open = true;
+                      settings.current.scrollIntoView({ block: "center" });
+                    }
+                  }}
+                >
+                  Start from this run
+                </button>
+              )}
             {r.status === "training" ? (
               <button
                 className="soft"
@@ -157,11 +217,7 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
             <FlaskConical />
             New experiment
           </h2>
-          <span className="pill">
-            {d.project.mode === "classification"
-              ? architectureNames.resnet18
-              : architectureNames.fasterrcnn_resnet50_fpn}
-          </span>
+          <span className="pill">{architectureNames[architecture]}</span>
         </div>
         <form
           onSubmit={async (e) => {
@@ -174,39 +230,89 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                   epochs,
                   device,
                   seed,
+                  architecture,
+                  layers,
+                  parent_run: parent?.id,
+                  bundle_id: bundle?.id,
+                  replace_head: !!mismatch && replaceHead,
                   weights_sha256: selectedWeights?.sha256,
                 }),
               "Training started",
             );
           }}
         >
-          <details className="optional">
+          <details className="optional" ref={settings}>
             <summary>Training settings</summary>
             {d.project.mode === "classification" && (
               <>
                 <label>
-                  Starting weights
-                  <select value={weights} disabled={busy} onChange={(e) => {
-                    setWeights(e.target.value);
-                    setWeightError("");
-                  }}>
-                    <option value="">Torchvision pretrained weights</option>
-                    {d.imported_weights.map((source) => (
-                      <option key={source.sha256} value={source.sha256}>
-                        {source.filename} · {source.sha256.slice(0, 12)}
-                      </option>
-                    ))}
-                    <option value="import">Import a local weights file…</option>
+                  Architecture
+                  <select
+                    value={architecture}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setArchitecture(e.target.value);
+                      changeSource("");
+                    }}
+                  >
+                    <option value="resnet18">ResNet-18</option>
+                    <option value="mobilenet_v3_small">
+                      MobileNetV3 Small
+                    </option>
                   </select>
                 </label>
-                {weights === "import" && (
+                <label>
+                  Starting weights
+                  <select
+                    value={weights}
+                    disabled={busy}
+                    onChange={(e) => {
+                      changeSource(e.target.value);
+                    }}
+                  >
+                    <option value="">Torchvision pretrained weights</option>
+                    {d.imported_weights
+                      .filter(
+                        (s) => (s.architecture ?? "resnet18") === architecture,
+                      )
+                      .map((source) => (
+                        <option key={source.sha256} value={source.sha256}>
+                          {source.filename} · {source.sha256.slice(0, 12)}
+                        </option>
+                      ))}
+                    {d.runs
+                      .filter(
+                        (x) =>
+                          x.best != null &&
+                          !active(x) &&
+                          (x.architecture ?? "resnet18") === architecture,
+                      )
+                      .map((x) => (
+                        <option key={x.id} value={"run-" + x.id}>
+                          Run {x.id.slice(0, 8)} · {date(x.created)}
+                        </option>
+                      ))}
+                    {d.bundles
+                      .filter((x) => x.architecture === architecture)
+                      .map((x) => (
+                        <option key={x.id} value={"zip-" + x.id}>
+                          {x.filename} · {x.id.slice(0, 8)}
+                        </option>
+                      ))}
+                    <option value="import">Import a local weights file…</option>
+                    <option value="import-zip">
+                      Import a ModelFabric ZIP…
+                    </option>
+                  </select>
+                </label>
+                {(weights === "import" || weights === "import-zip") && (
                   <div className="actions">
                     <input
                       ref={weightsPicker}
                       hidden
                       aria-label="Local weights file"
                       type="file"
-                      accept=".pth,.pt"
+                      accept={weights === "import-zip" ? ".zip" : ".pth,.pt"}
                       disabled={busy}
                       onChange={(e) => {
                         const file = e.target.files?.[0];
@@ -220,13 +326,53 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                       disabled={busy}
                       onClick={() => weightsPicker.current?.click()}
                     >
-                      Choose weights file
+                      {weights === "import-zip"
+                        ? "Choose export ZIP"
+                        : "Choose weights file"}
                     </button>
                   </div>
                 )}
                 {weightStatus && <p role="status">{weightStatus}</p>}
                 {weightError && <p role="alert">{weightError}</p>}
-                {selectedWeights && <p>Project copy · SHA-256 <code className="checksum">{selectedWeights.sha256}</code></p>}
+                {selectedWeights && (
+                  <p>
+                    Project copy · SHA-256{" "}
+                    <code className="checksum">{selectedWeights.sha256}</code>
+                  </p>
+                )}
+                {sourceClasses &&
+                  (mismatch ? (
+                    <>
+                      <p>
+                        Class names or their order differ. Source:{" "}
+                        {sourceClasses.join(", ")}. Project:{" "}
+                        {d.project.classes.join(", ")}.
+                      </p>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={replaceHead}
+                          onChange={(e) => setReplaceHead(e.target.checked)}
+                        />
+                        Use a new output layer for the project classes
+                      </label>
+                    </>
+                  ) : (
+                    <p>
+                      Class names and order match. The trained output layer will
+                      be reused.
+                    </p>
+                  ))}
+                <label>
+                  Layers to train
+                  <select
+                    value={layers}
+                    onChange={(e) => setLayers(e.target.value)}
+                  >
+                    <option value="full">Full network</option>
+                    <option value="output">Output layer only</option>
+                  </select>
+                </label>
               </>
             )}
             <div className="line-fields">
@@ -278,7 +424,9 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
           <div className="actions">
             <button
               className="primary"
-              disabled={busy || running || needsWeights || !!d.split.errors.length}
+              disabled={
+                busy || running || needsWeights || !!d.split.errors.length
+              }
             >
               <Play />
               {d.runs.length ? "Start training" : "Train first model"}
@@ -286,6 +434,16 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
           </div>
         </form>
       </section>
+      {bundle && (
+        <TryImage
+          key={bundle.id}
+          endpoint={`projects/${d.project.id}/bundles/${bundle.id}/preview/image`}
+          mode="classification"
+          disabled={busy}
+          bearingExample={false}
+        />
+      )}
+      {d.project.mode === "classification" && <CompareRuns d={d} />}
       <Split d={d} />
       {r && (
         <>
@@ -298,6 +456,7 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                 <thead>
                   <tr>
                     <th>Run</th>
+                    <th>Architecture</th>
                     <th>Dataset version</th>
                     <th>Epochs</th>
                     <th>
@@ -319,6 +478,16 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                         >
                           {date(x.created)} · {x.id.slice(0, 4)}
                         </button>
+                      </td>
+                      <td>
+                        {
+                          architectureNames[
+                            x.architecture ??
+                              (d.project.mode === "classification"
+                                ? "resnet18"
+                                : "fasterrcnn_resnet50_fpn")
+                          ]
+                        }
                       </td>
                       <td>
                         <code>{x.version}</code>
@@ -845,7 +1014,7 @@ function RunEvaluation({ r, props }: { r: Run; props: StageProps }) {
         >
           <TryImage
             key={r.id + "-" + data.threshold}
-            run={r.id}
+            endpoint={`runs/${r.id}/preview/image`}
             mode={data.mode}
             bearingExample={["bearing", "legacy-bearing"].includes(d.project.template ?? "")}
             disabled={active(r)}

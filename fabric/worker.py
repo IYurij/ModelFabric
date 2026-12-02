@@ -1,6 +1,7 @@
 import hashlib
 import sys
 import traceback
+import time
 
 from .store import (
     BUILTIN_ARCHITECTURES,
@@ -16,7 +17,14 @@ from .store import (
 
 def run(key, action):
     import torch
-    from .learning import evaluate, model_for, restore_model, train_epoch
+    from .learning import (
+        evaluate,
+        model_for,
+        output_layer,
+        replace_output,
+        restore_model,
+        train_epoch,
+    )
 
     folder = RUNS / key
     snap = read_file(folder / "snapshot.json")
@@ -39,8 +47,18 @@ def run(key, action):
     count = len(p["classes"])
     best = folder / "best.pt"
     if action == "train":
+        started = time.perf_counter()
         source = r.get("source_weights")
-        if source is None:
+        if cfg.get("parent_run") or cfg.get("bundle_id"):
+            path = (
+                RUNS / cfg["parent_run"] / "best.pt"
+                if cfg.get("parent_run")
+                else WEIGHTS / r["project"] / (cfg["bundle_id"] + ".pt")
+            )
+            net = restore_model(architecture, len(snap["source_classes"]), path)
+            if cfg["replace_head"] and snap["source_classes"] != p["classes"]:
+                replace_output(net, count)
+        elif source is None:
             net = model_for(architecture, count, pretrained=True)
         else:
             with (WEIGHTS / r["project"] / (source["sha256"] + ".pth")).open(
@@ -56,7 +74,13 @@ def run(key, action):
                 stream.seek(0)
                 net = model_for(architecture, count, imported=stream)
         net = net.to(device)
-        optimizer = torch.optim.AdamW(net.parameters(), lr=0.0001)
+        head_only = cfg.get("layers") == "output"
+        if head_only:
+            net.requires_grad_(False)
+            output_layer(net).requires_grad_(True)
+        optimizer = torch.optim.AdamW(
+            (p for p in net.parameters() if p.requires_grad), lr=0.0001
+        )
         train_ids = set(snap["parts"]["train"])
         items = [m for m in snap["media"] if m["id"] in train_ids]
         history = []
@@ -64,7 +88,14 @@ def run(key, action):
         selected_epoch = None
         for epoch in range(1, cfg["epochs"] + 1):
             loss = train_epoch(
-                net, items, mode, device, optimizer, generator, folder / "stop"
+                net,
+                items,
+                mode,
+                device,
+                optimizer,
+                generator,
+                folder / "stop",
+                head_only,
             )
             if (folder / "stop").exists():
                 raise InterruptedError()
@@ -90,6 +121,7 @@ def run(key, action):
                 best=best_rank[0],
                 selected_epoch=selected_epoch,
                 device=val["device"],
+                training_seconds=time.perf_counter() - started,
             )
         update_run(key, status="ready")
         return

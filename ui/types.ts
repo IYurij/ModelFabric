@@ -1,5 +1,6 @@
 export type Mode = "classification" | "detection";
-export type WeightSource = { filename: string; sha256: string };
+export type WeightSource = { filename: string; sha256: string; architecture?: string };
+export type ModelBundle = { id: string; filename: string; architecture: string; classes: string[] };
 export type Goal = { metric: string; label: number | null; target: number };
 export type Project = {
   template?: string;
@@ -32,6 +33,10 @@ export type Media = {
   done: boolean;
 };
 export type Run = {
+  architecture?: string;
+  classes?: string[];
+  training_seconds?: number;
+  source_weights?: WeightSource;
   dataset_version?: string;
   id: string;
   created: string;
@@ -44,10 +49,11 @@ export type Run = {
   error?: string;
   threshold: number;
   locked: boolean;
-  config: { epochs: number; device: string; seed: number };
+  config: { epochs: number; device: string; seed: number; parent_run?: string; bundle_id?: string; layers?: string };
   parity?: { frames: number };
 };
 export type Detail = {
+  bundles: ModelBundle[];
   imported_weights: WeightSource[];
   version: string;
   practice_ids: string[];
@@ -110,6 +116,7 @@ export const modes = {
 };
 export const architectureNames: Record<string, string> = {
   resnet18: "ResNet-18",
+  mobilenet_v3_small: "MobileNetV3 Small",
   fasterrcnn_resnet50_fpn: "Faster R-CNN ResNet-50 FPN",
 };
 export const status: Record<string, string> = {
