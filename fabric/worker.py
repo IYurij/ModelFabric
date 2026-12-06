@@ -55,11 +55,19 @@ def run(key, action):
                 if cfg.get("parent_run")
                 else WEIGHTS / r["project"] / (cfg["bundle_id"] + ".pt")
             )
-            net = restore_model(architecture, len(snap["source_classes"]), path)
+            net = restore_model(
+                architecture, len(snap["source_classes"]), path, snap.get("definition")
+            )
             if cfg["replace_head"] and snap["source_classes"] != p["classes"]:
                 replace_output(net, count)
         elif source is None:
-            net = model_for(architecture, count, pretrained=True)
+            net = model_for(
+                architecture,
+                count,
+                pretrained=not cfg.get("random_init", False)
+                and architecture != "custom_cnn",
+                definition=snap.get("definition"),
+            )
         else:
             with (WEIGHTS / r["project"] / (source["sha256"] + ".pth")).open(
                 "rb"
@@ -125,7 +133,7 @@ def run(key, action):
             )
         update_run(key, status="ready")
         return
-    net = restore_model(architecture, count, best).to(device)
+    net = restore_model(architecture, count, best, snap.get("definition")).to(device)
     part = "val" if action == "validate" else "test"
     result = evaluate(net, snap, part, r["threshold"], device)
     if action == "validate":

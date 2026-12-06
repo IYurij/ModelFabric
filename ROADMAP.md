@@ -1,6 +1,6 @@
 # ModelFabric Roadmap
 
-ModelFabric supports fine-tuning pretrained models for image classification and object detection. Classification projects can train ResNet-18 or MobileNetV3 Small, reuse checkpoints and compare experiments. The next milestone is building a custom architecture.
+ModelFabric supports fine-tuning pretrained models for image classification and object detection. Classification projects can train ResNet-18 or MobileNetV3 Small, reuse checkpoints and compare experiments. The block editor supports training a custom CNN from scratch and restoring its saved revision from an export ZIP.
 
 Follow the numbered steps in the recommended order. Each checkbox describes one change and a check you can run. The [whole-video analysis](#analyze-a-whole-video), [event scenario builder](#event-scenario-builder) and [tabular modeling](#add-tabular-data-and-classical-machine-learning) sections also identify where work can start independently.
 
@@ -28,14 +28,14 @@ Use an official Torchvision ResNet-18 state dictionary downloaded to disk as the
 
 ## Build a custom architecture
 
-- [ ] **15. Add random initialization for ResNet-18.** Start training offline with an empty cache. Check that two CPU runs with the same seed start with identical weights. <a name="step-15"></a>
-- [ ] **16. Add a small CNN for quick experiments.** Complete a CPU run on horizontal and vertical stripes, then open the predictions and inspect any errors. <a name="step-16"></a>
-- [ ] **17. Describe that CNN as a sequence of blocks in JSON.** Build it from its description, load the same weights and compare its outputs with the original implementation. <a name="step-17"></a>
-- [ ] **18. Validate layer shapes before training.** Connect two incompatible layers and check that the message identifies the layer, expected shape and actual shape. <a name="step-18"></a>
-- [ ] **19. Edit a copy of an architecture template.** Change one layer's filter count in the UI, verify the new parameter count and train the copy. <a name="step-19"></a>
-- [ ] **20. Build a CNN from an empty template.** Let the user insert and remove `Conv2D`, `ReLU`, `MaxPool`, `Flatten` and `Dense` blocks. Assemble the stripes classifier and check the shapes before training. <a name="step-20"></a>
-- [ ] **21. Save an architecture revision with each run.** Edit the template, reopen the earlier experiment and reproduce its prediction with the original network. <a name="step-21"></a>
-- [ ] **22. Include custom architectures in export and import.** On a clean installation, restore the CNN from its ZIP and verify agreement between PyTorch and ONNX. <a name="step-22"></a>
+- [x] **15. Add random initialization for ResNet-18.** Start training offline with an empty cache. Check that two CPU runs with the same seed start with identical weights. <a name="step-15"></a>
+- [x] **16. Add a small CNN for quick experiments.** Complete a CPU run on horizontal and vertical stripes, then open the predictions and inspect any errors. <a name="step-16"></a>
+- [x] **17. Describe that CNN as a sequence of blocks in JSON.** Build it from its description, load the same weights and compare its outputs with the original implementation. <a name="step-17"></a>
+- [x] **18. Validate layer shapes before training.** Connect two incompatible layers and check that the message identifies the layer, expected shape and actual shape. <a name="step-18"></a>
+- [x] **19. Edit a copy of an architecture template.** Change one layer's filter count in the UI, verify the new parameter count and train the copy. <a name="step-19"></a>
+- [x] **20. Build a CNN from an empty template.** Let the user insert and remove `Conv2D`, `ReLU`, `MaxPool`, `Flatten` and `Dense` blocks. Assemble the stripes classifier and check the shapes before training. <a name="step-20"></a>
+- [x] **21. Save an architecture revision with each run.** Edit the template, reopen the earlier experiment and reproduce its prediction with the original network. <a name="step-21"></a>
+- [x] **22. Include custom architectures in export and import.** On a clean installation, restore the CNN from its ZIP and verify agreement between PyTorch and ONNX. <a name="step-22"></a>
 
 ## Object detection track
 

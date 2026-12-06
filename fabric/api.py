@@ -17,6 +17,7 @@ from .media import check, extract, import_files, thumbnail, validate_box
 from .sample import _render_bearing, sample_data, practice_frames, check_practice
 from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
+from .architectures import SMALL_CNN, inspect_network
 from .store import (
     BUILTIN_ARCHITECTURES,
     CLASSIFIERS,
@@ -248,6 +249,7 @@ def detail(key: str):
         split = split_data(p, images)
         return dict(
             bundles=records(con, "bundles", key),
+            small_cnn=SMALL_CNN if p["mode"] == "classification" else None,
             imported_weights=[
                 dict(row)
                 for row in con.execute(
@@ -431,7 +433,28 @@ def preview_bundle(key: str, bundle_id: str, image: UploadFile = File(...)):
         dict(mode="classification", classes=bundle["classes"]),
         0.5,
         image.file,
+        bundle.get("definition"),
     )
+
+
+@app.post("/api/projects/{key}/architecture/check")
+def check_architecture(key: str, definition: dict):
+    with db() as con:
+        project = get(con, "projects", key)
+    check(project["mode"] == "classification", "Choose a classification project.")
+    return inspect_network(definition, len(project["classes"]))
+
+
+@app.put("/api/projects/{key}/architecture")
+def save_architecture(key: str, definition: dict):
+    with db() as con:
+        con.execute("begin immediate")
+        project = get(con, "projects", key)
+        check(project["mode"] == "classification", "Choose a classification project.")
+        info = inspect_network(definition, len(project["classes"]))
+        project["custom_architecture"] = definition
+        save(con, "projects", project)
+        return info
 
 
 @app.post("/api/projects/{key}/weights/resnet18/download")
@@ -447,12 +470,17 @@ class Training(BaseModel):
     seed: int = Field(default=42, ge=0, le=2147483647)
     weights_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     architecture: (
-        Literal["resnet18", "mobilenet_v3_small", "fasterrcnn_resnet50_fpn"] | None
+        Literal[
+            "resnet18", "mobilenet_v3_small", "fasterrcnn_resnet50_fpn", "custom_cnn"
+        ]
+        | None
     ) = None
     parent_run: str | None = None
     bundle_id: str | None = None
     replace_head: bool = False
     layers: Literal["full", "output"] = "full"
+    random_init: bool = False
+    definition: dict | None = None
 
 
 def launch(con, r, action):
@@ -497,11 +525,26 @@ def train(key: str, config: Training):
         architecture = config.architecture or BUILTIN_ARCHITECTURES[p["mode"]]
         classification = p["mode"] == "classification"
         check(
-            architecture in CLASSIFIERS
+            architecture in (*CLASSIFIERS, "custom_cnn")
             if classification
             else architecture == BUILTIN_ARCHITECTURES["detection"],
             "Choose an architecture for this task.",
         )
+        reusing = config.parent_run is not None or config.bundle_id is not None
+        check(
+            not config.random_init
+            or (
+                architecture in ("resnet18", "custom_cnn")
+                and not reusing
+                and config.weights_sha256 is None
+            ),
+            "Random initialization needs a new ResNet-18 or custom CNN.",
+        )
+        check(
+            config.definition is None or architecture == "custom_cnn",
+            "Select Custom CNN to use a block definition.",
+        )
+        definition = config.definition
         check(
             sum(
                 x is not None
@@ -530,6 +573,10 @@ def train(key: str, config: Training):
             source_classes = snapshot_classes(
                 parent["id"], p.get("template") == "legacy-bearing"
             )
+            if architecture == "custom_cnn":
+                definition = read_file(RUNS / parent["id"] / "snapshot.json")[
+                    "definition"
+                ]
             check(
                 (RUNS / parent["id"] / "best.pt").is_file(),
                 "The source checkpoint is missing.",
@@ -546,6 +593,8 @@ def train(key: str, config: Training):
                 "Select the architecture of the imported ZIP.",
             )
             source_classes = bundle["classes"]
+            if architecture == "custom_cnn":
+                definition = bundle["definition"]
             check(
                 (WEIGHTS / key / (bundle["id"] + ".pt")).is_file(),
                 "The imported checkpoint is missing.",
@@ -576,12 +625,23 @@ def train(key: str, config: Training):
             )
             snap["source_weights"] = {k: source[k] for k in ("filename", "sha256")}
         version = dataset_version(p, media, split["parts"])
+        revision = None
+        if architecture == "custom_cnn":
+            check(
+                config.definition is None or config.definition == definition,
+                "The selected checkpoint uses a different architecture revision.",
+            )
+            if definition is None:
+                definition = p.get("custom_architecture", SMALL_CNN)
+            revision = inspect_network(definition, len(p["classes"]))["revision"]
+            snap.update(definition=definition, architecture_revision=revision)
         r = dict(
             id=uid(),
             project=key,
             created=now(),
             version=version,
             architecture=architecture,
+            architecture_revision=revision,
             classes=p["classes"],
             source_weights=snap.get("source_weights"),
             status="training",
@@ -653,6 +713,9 @@ def results(key: str, part: Literal["val", "test"]):
         "architecture", BUILTIN_ARCHITECTURES[result["mode"]]
     )
     result["source_weights"] = run.get("source_weights")
+    result["architecture_revision"] = run.get("architecture_revision")
+    if run.get("architecture") == "custom_cnn":
+        result["definition"] = read_file(path.parent / "snapshot.json")["definition"]
     if project.get("template") == "legacy-bearing":
         translate_snapshot(read_file(path.parent / "snapshot.json"), result)
     from .metrics import correct_frames, explain
@@ -714,6 +777,7 @@ def try_image(key: str, image: UploadFile = File(...)):
         snap["project"],
         read_file(folder / "val.json")["threshold"],
         image.file,
+        snap.get("definition"),
     )
 
 

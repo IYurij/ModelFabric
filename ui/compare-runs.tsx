@@ -52,7 +52,7 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
         d.bundles.find((m) => m.id === r.config.bundle_id)?.filename ??
         "Imported ZIP"
       );
-    return r.source_weights?.filename ?? "Torchvision pretrained weights";
+    return r.source_weights?.filename ?? (r.config.random_init || r.architecture === "custom_cnn" ? "Random initialization" : "Torchvision pretrained weights");
   }
   return (
     <>

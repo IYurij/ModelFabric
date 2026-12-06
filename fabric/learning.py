@@ -87,7 +87,11 @@ def imported_classifier(stream, architecture):
     return net
 
 
-def model_for(architecture, count, pretrained=False, imported=None):
+def model_for(architecture, count, pretrained=False, imported=None, definition=None):
+    if architecture == "custom_cnn":
+        from .architectures import build_network
+
+        return build_network(definition, count)
     if architecture in CLASSIFIERS:
         net = (
             imported_classifier(imported, architecture)
@@ -124,8 +128,8 @@ def model_for(architecture, count, pretrained=False, imported=None):
     return net
 
 
-def restore_model(architecture, count, weights):
-    net = model_for(architecture, count)
+def restore_model(architecture, count, weights, definition=None):
+    net = model_for(architecture, count, definition=definition)
     net.load_state_dict(load_tensors(weights))
     return net.eval()
 
@@ -199,7 +203,7 @@ _preview_lock = threading.Lock()
 
 
 @torch.inference_mode()
-def preview_image(weights, architecture, project, threshold, stream):
+def preview_image(weights, architecture, project, threshold, stream, definition=None):
     with _preview_lock:
         try:
             with Image.open(stream) as src:
@@ -208,7 +212,7 @@ def preview_image(weights, architecture, project, threshold, stream):
             raise ValueError("Choose a readable image file.") from exc
         mode = project["mode"]
         batch, geometry = prepare(image, mode)
-        net = restore_model(architecture, len(project["classes"]), weights)
+        net = restore_model(architecture, len(project["classes"]), weights, definition)
         item = dict(width=image.width, height=image.height)
         prediction = decode_prediction(net(batch[None]), mode, item, geometry)
         if mode == "detection":

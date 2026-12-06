@@ -58,6 +58,16 @@ To move a classifier to another installation, import its exported ZIP under **St
 
 After two runs on the same dataset snapshot, open **Compare experiments** in Training. Compare accuracy, starting weights and training time. Choose a validation image with differing predictions to see both labels beside the original. Older runs show training time as **Not recorded**.
 
+## Build a custom image classifier
+
+In a classification project, open **Training → Training settings** and select **Custom CNN**. Start with **Copy small CNN template**, or choose **Start empty** and add blocks in order. The template applies a convolution, ReLU and max pooling, then flattens the result and assigns one score per project class. Edit **Filters** to see how the shapes and parameter count change. A final **Dense** block with **Project classes** adapts the output to the project's labels.
+
+**Save project template** keeps an editable copy for your next session. Each training run records its own block definition and revision. Open **Saved architecture** in the validation or test results to inspect that revision. Export the run and import its ZIP in another classification project to use the same network and weights.
+
+The editor supports sequential classifiers with up to 64 blocks, 16 million parameters in total and 4 million output values per layer. The fixed input is a 224 × 224 RGB image.
+
+For a ResNet-18 experiment from scratch, select **ResNet-18 → Starting weights → Random initialization**. Once dependencies are installed, this option and the custom CNN work offline. The training seed controls initialization.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -71,6 +81,8 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\custom_architecture.py` to train on horizontal and vertical stripes, check layer shapes and revisions, and compare a restored ZIP with ONNX Runtime in fresh storage.
 
 Run `.\.venv\Scripts\python tests\reuse_models.py` to check both classifiers, layer updates, checkpoint reuse, class-order validation, ONNX verification and ZIP prediction parity in fresh storage. The first run downloads the two official reference files if needed.
 

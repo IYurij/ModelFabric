@@ -1,8 +1,15 @@
 export type Mode = "classification" | "detection";
+export type Block =
+  | {type: "Conv2D"; filters: number; kernel: number; stride: number}
+  | {type: "MaxPool"; size: number}
+  | {type: "ReLU" | "Flatten"}
+  | {type: "Dense"; units: number | "classes"};
+export type Definition = { version: 1; blocks: Block[] };
 export type WeightSource = { filename: string; sha256: string; architecture?: string };
 export type ModelBundle = { id: string; filename: string; architecture: string; classes: string[] };
 export type Goal = { metric: string; label: number | null; target: number };
 export type Project = {
+  custom_architecture?: Definition;
   template?: string;
   id: string;
   name: string;
@@ -33,6 +40,7 @@ export type Media = {
   done: boolean;
 };
 export type Run = {
+  architecture_revision?: string;
   architecture?: string;
   classes?: string[];
   training_seconds?: number;
@@ -49,10 +57,11 @@ export type Run = {
   error?: string;
   threshold: number;
   locked: boolean;
-  config: { epochs: number; device: string; seed: number; parent_run?: string; bundle_id?: string; layers?: string };
+  config: { epochs: number; device: string; seed: number; parent_run?: string; bundle_id?: string; layers?: string; random_init?: boolean };
   parity?: { frames: number };
 };
 export type Detail = {
+  small_cnn: Definition | null;
   bundles: ModelBundle[];
   imported_weights: WeightSource[];
   version: string;
@@ -88,6 +97,8 @@ export type CountLink = {
   predicted?: number;
 };
 export type Result = {
+  architecture_revision?: string;
+  definition?: Definition;
   architecture: string;
   source_weights: WeightSource | null;
   training_summary: {
@@ -115,6 +126,7 @@ export const modes = {
   detection: "Object detection",
 };
 export const architectureNames: Record<string, string> = {
+  custom_cnn: "Custom CNN",
   resnet18: "ResNet-18",
   mobilenet_v3_small: "MobileNetV3 Small",
   fasterrcnn_resnet50_fpn: "Faster R-CNN ResNet-50 FPN",

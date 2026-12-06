@@ -281,6 +281,11 @@ def export_model(net, folder, snap, result, architecture):
     report(folder, snap, result, parity)
     if "source_weights" in snap:
         meta["source_weights"] = snap["source_weights"]
+    if architecture == "custom_cnn":
+        meta.update(
+            definition=snap["definition"],
+            architecture_revision=snap["architecture_revision"],
+        )
     tmp = folder / "bundle.tmp"
     with zipfile.ZipFile(tmp, "w") as archive:
         for name in ("best.pt", "model.onnx", "report.html", "test.json", "val.json"):

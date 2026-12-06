@@ -1423,3 +1423,16 @@ progress {
 .checksum {
   overflow-wrap: anywhere;
 }
+.architecture-editor, .architecture-block {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+.architecture-editor { margin: 1rem 0; }
+.architecture-block {
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: .45rem .8rem;
+}
+.architecture-block input { max-width: 8rem; }
+.panel pre { overflow-x: auto; max-width: 100%; }

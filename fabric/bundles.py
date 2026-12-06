@@ -6,6 +6,7 @@ from pathlib import Path
 
 from .store import CLASSIFIER_PREPROCESSING, CLASSIFIERS, WEIGHTS, db, dump, get, uid
 from .weights import check_classification
+from .architectures import inspect_network
 
 
 def import_bundle(project_id, upload):
@@ -33,7 +34,7 @@ def import_bundle(project_id, upload):
                 if (
                     not isinstance(manifest, dict)
                     or manifest.get("mode") != "classification"
-                    or manifest.get("architecture") not in CLASSIFIERS
+                    or manifest.get("architecture") not in (*CLASSIFIERS, "custom_cnn")
                 ):
                     raise ValueError(
                         "Choose a ModelFabric ZIP for a supported classifier."
@@ -61,9 +62,17 @@ def import_bundle(project_id, upload):
                     raise ValueError(
                         "The ZIP must contain unique class names in output order."
                     )
+                custom = manifest["architecture"] == "custom_cnn"
+                definition = manifest.get("definition") if custom else None
+                if custom:
+                    revision = inspect_network(definition, len(classes))["revision"]
+                    if manifest.get("architecture_revision") != revision:
+                        raise ValueError(
+                            "The architecture revision does not match its block definition."
+                        )
                 with archive.open("best.pt") as src, staged.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
-            restore_model(manifest["architecture"], len(classes), staged)
+            restore_model(manifest["architecture"], len(classes), staged, definition)
         except (zipfile.BadZipFile, RuntimeError, KeyError, NotImplementedError) as exc:
             raise ValueError(
                 "Cannot restore this ModelFabric export. Check its manifest and weights."
@@ -75,6 +84,8 @@ def import_bundle(project_id, upload):
             classes=classes,
             preprocessing=manifest["preprocessing"],
         )
+        if custom:
+            item.update(definition=definition, architecture_revision=revision)
         path = folder / (item["id"] + ".pt")
         try:
             with db() as con:

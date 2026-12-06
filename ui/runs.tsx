@@ -15,6 +15,7 @@ import {
   architectureNames,
   Box,
   date,
+  Definition,
   file,
   metricNames,
   ModelBundle,
@@ -30,6 +31,7 @@ import {
 import { TryImage } from "./try-image";
 import { Split } from "./workspace";
 import { CompareRuns } from "./compare-runs";
+import { ArchitectureEditor, useInspection } from "./architecture-editor";
 
 function History({ r }: { r: Run }) {
   const hasValidationLoss = r.history[0]?.validation_loss != null;
@@ -106,6 +108,7 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
     [weightStatus, setWeightStatus] = useState(""),
     [weightError, setWeightError] = useState(""),
     [id, setId] = useState(runId);
+  const [draft, setDraft] = useState<Definition>(() => d.project.custom_architecture ?? d.small_cnn ?? {version:1,blocks:[]});
   const weightsPicker = useRef<HTMLInputElement>(null);
   const settings = useRef<HTMLDetailsElement>(null);
   const selectedWeights = d.imported_weights.find(
@@ -113,12 +116,15 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
   );
   const parent = d.runs.find((x) => weights === "run-" + x.id);
   const bundle = d.bundles.find((x) => weights === "zip-" + x.id);
+  const editing = architecture === "custom_cnn" && !weights;
+  const inspection = useInspection(d.project.id, d.project.classes.length, editing ? draft : null);
   const sourceClasses = parent?.classes ?? bundle?.classes;
   const mismatch =
     sourceClasses &&
     JSON.stringify(sourceClasses) !== JSON.stringify(d.project.classes);
   const needsWeights =
-    (!!weights && !selectedWeights && !parent && !bundle) ||
+    (editing && !inspection?.info) ||
+    (!!weights && weights !== "random" && !selectedWeights && !parent && !bundle) ||
     (mismatch && !replaceHead);
   const changeSource = (value: string) => {
     setWeights(value);
@@ -231,6 +237,8 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                   device,
                   seed,
                   architecture,
+                  random_init: weights === "random" || editing,
+                  definition: editing ? draft : undefined,
                   layers,
                   parent_run: parent?.id,
                   bundle_id: bundle?.id,
@@ -259,6 +267,7 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                     <option value="mobilenet_v3_small">
                       MobileNetV3 Small
                     </option>
+                    <option value="custom_cnn">Custom CNN</option>
                   </select>
                 </label>
                 <label>
@@ -270,7 +279,8 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                       changeSource(e.target.value);
                     }}
                   >
-                    <option value="">Torchvision pretrained weights</option>
+                    <option value="">{architecture === "custom_cnn" ? "Random initialization" : "Torchvision pretrained weights"}</option>
+                    {architecture === "resnet18" && <option value="random">Random initialization</option>}
                     {d.imported_weights
                       .filter(
                         (s) => (s.architecture ?? "resnet18") === architecture,
@@ -299,12 +309,13 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                           {x.filename} · {x.id.slice(0, 8)}
                         </option>
                       ))}
-                    <option value="import">Import a local weights file…</option>
+                    {architecture !== "custom_cnn" && <option value="import">Import a local weights file…</option>}
                     <option value="import-zip">
                       Import a ModelFabric ZIP…
                     </option>
                   </select>
                 </label>
+                {editing && d.small_cnn && <ArchitectureEditor project={d.project.id} draft={draft} template={d.small_cnn} update={setDraft} inspection={inspection} act={act} busy={busy}/>}
                 {(weights === "import" || weights === "import-zip") && (
                   <div className="actions">
                     <input
@@ -594,6 +605,7 @@ function Results({
         </div>
         <h3>{data.explanation.headline}</h3>
         <p>Model architecture: {architectureNames[data.architecture] ?? data.architecture}</p>
+        {data.definition && <details><summary>Saved architecture · {data.architecture_revision}</summary><pre>{JSON.stringify(data.definition,null,2)}</pre></details>}
         {data.source_weights && (
           <p>Starting weights: {data.source_weights.filename} · SHA-256 <code className="checksum">{data.source_weights.sha256}</code></p>
         )}
