@@ -77,6 +77,13 @@ def init():
             time real not null, data text not null, offset integer not null, length integer not null,
             primary key(analysis, number));
         create index if not exists analysis_time on video_frames(analysis,time);
+        create table if not exists scenarios(id text primary key, project text not null references projects(id), data text not null);
+        create table if not exists event_notes(scenario text not null references scenarios(id), source text not null references media(id), analysis text not null, version integer not null, data text not null, primary key(scenario,source,analysis));
+        create table if not exists event_results(id text primary key, project text not null references projects(id), scenario text not null references scenarios(id), source text not null references media(id), data text not null);
+        create index if not exists results_scenario on event_results(scenario,source);
+        create table if not exists event_reviews(result text not null references event_results(id), event text not null, data text not null, primary key(result,event));
+        create table if not exists event_recordings(project text not null references projects(id), file text not null, recording text not null, primary key(project,file));
+        create table if not exists recording_splits(project text not null references projects(id), recording text not null, split text not null, primary key(project,recording));
         """)
         con.execute("begin immediate")
         if "architecture" not in {

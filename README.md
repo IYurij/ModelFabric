@@ -94,6 +94,17 @@ Choose a **Saved analysis** to play the frames at their source timing, step one 
 
 **Cancel analysis** keeps the processed portion available for review. Frame timestamps, predictions, track IDs and progress are stored in the local SQLite database. Preview images are streamed to disk under `workspace/video-analyses`. Analysis leaves the training split and model evaluation scores intact.
 
+## Recognize and record events
+
+Open **Events** in a project and choose **New scenario**. Start with **Parcel template**, **School bus template**, or a blank rule. Map each participant role to a project class. Two roles can use the same class. Add action steps in order and use **While** to require states on the same or another participant. Set durations and delays in seconds. Save the scenario.
+
+1. Choose a **Source video** or **Add video**. For a first trial, use **Manual tracks**. Give each physical object a distinct track ID, draw its box on an evidence frame, then mark actions at the playhead and states over intervals. A state applies from its start up to its end. Mark an obscured interval **unknown** to send a possible match for review.
+2. Choose **Try timeline marks**. Inspect a candidate or an incomplete sequence. Select a trace step to seek to its source frame. **Observation timeline** lets you compare the marked and computed intervals on the video clock. Change the rule and try again. **Saved trial** reopens the rule, track bindings and evidence from that revision.
+3. For automatic observations, first complete **Analyze a whole video** using an object detector. Select its run under **Object tracks**. For a fixed camera, drag a directed line across the monitored lane or configure the maximum motion in pixels and stationary duration. To recognize a visual state, send labeled participant crops from development recordings to a classification project, train the classifier, then select its run, active label, obscured label and confidence threshold in the rule. **Run connected sources** uses these settings. Detector track IDs apply to a particular analysis. Use those IDs when marking its reference events.
+4. To collect plate evidence, select the passing vehicle role and its plate class. The detector must recognize both classes. ModelFabric takes up to five plate crops within half a second of the action, associates each with a single vehicle and reads it using a locally installed Windows OCR language. Two agreeing readings and no conflicting reading are required. Unreadable or ambiguous plates stay in the review queue. The reader compares uppercase Latin letters and digits.
+5. Use **Play event with context** to inspect the approach and departure. Confirm or reject the candidate and correct the plate if needed. **Download event record** exports a ZIP with the prediction, review, rule revision, model run IDs, source frames, plate crops and links that reopen the evidence in this local workspace.
+6. Under **Source recording and evaluation split**, group clips from the same recording and reserve independent recordings as **Held out**. Mark expected intervals and readable plates under **Reference events**, then confirm the reference list is complete, including clips with zero expected events. **Compare this clip** opens misses and false alarms. **Evaluate held-out recordings** uses the most recent connected trial for each clip on the current rule revision. It matches each final action to at most one reference on the same track within your time tolerance and reports precision, recall, mean absolute timing error and correct readings among all readable references. Scores use the original predictions, including uncertain candidates. Known recordings used to fit or select a local checkpoint are excluded.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -107,6 +118,10 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\event_scenarios.py` on Windows with local OCR available to check the parcel and stop-arm scenarios. The test trains a crop classifier, uses synthetic videos with known detector tracks and checks plate association, review, evidence export and held-out scores.
+
+For the optional browser check, build the UI and run `python tests\event_browser.py <fixture-directory>` with Chrome and Python Playwright installed. Pass the directory printed by the scenario test. The check uses a disposable copy to exercise both templates, drawing, timeline editing, playback and ZIP download.
 
 Run `.\.venv\Scripts\python tests\video_analysis.py` to check variable-rate timestamps, classifier and detector agreement with stills, shot-local tracking, seeking and cancellation in isolated storage.
 

@@ -31,6 +31,7 @@ export type Media = {
   height: number;
   duration?: number;
   source: string | null;
+  event_source?: string;
   time: number | null;
   notes: string;
   group: string;

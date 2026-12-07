@@ -486,7 +486,7 @@ function Editor({
       const ok = await act(
         () =>
           api("media/" + m.id, "PATCH", {
-            ...(m.source ? {} : { group }),
+            ...(m.source || m.event_source ? {} : { group }),
             excluded,
             ...(det
               ? { boxes, done: !!boxes.length || empty }
@@ -694,14 +694,14 @@ function Editor({
       </div>
       <div>
         <label>
-          {m.source ? "Source video" : "Object or scene group"}
+          {m.source ? "Source video" : m.event_source ? "Source recording" : "Object or scene group"}
           <input
             value={
               m.source
                 ? (d.media.find((x) => x.id === m.source)?.name ?? m.group)
                 : group
             }
-            disabled={!!m.source}
+            disabled={!!(m.source || m.event_source)}
             onChange={(e) => setGroup(e.target.value)}
           />
         </label>

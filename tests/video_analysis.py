@@ -10,7 +10,7 @@ import torch
 from PIL import Image, ImageDraw
 
 from acceptance import api, UploadFile
-from fabric import video_jobs
+from fabric import events, video_jobs
 from fabric.learning import model_for
 from fabric.metrics import iou, summarize
 from fabric.store import ROOT, RUNS, db, dump, now, uid, write_file
@@ -288,6 +288,36 @@ def exercise(mode):
                 )
                 assert overlap >= 0.5, (i, x, row["pred"])
     if mode == "detection":
+        scenario = events.save_rule(
+            project,
+            events.Draft(
+                rule=dict(
+                    name="Marker crosses the line",
+                    roles=[dict(id="marker", name="Marker", label="Marker")],
+                    signals=[
+                        dict(
+                            id="cross",
+                            name="Crosses",
+                            kind="action",
+                            role="marker",
+                            source="line",
+                            line=[41 / 160, 1, 41 / 160, 0],
+                        )
+                    ],
+                    steps=[dict(action="cross")],
+                )
+            ),
+        )
+        matched = events.run_trial(
+            scenario["id"],
+            events.Trial(source=source, analysis=key, revision=1, mode="connected"),
+        )
+        assert [(e["track"], e["end"]) for e in matched["events"]] == [("1", TIMES[1])]
+        for number, original in enumerate(images):
+            with Image.open(
+                io.BytesIO(events.frame_image(source, number).body)
+            ) as evidence:
+                assert evidence.convert("RGB").tobytes() == original.tobytes()
 
         def tracks(row):
             return [b["track"] for b in sorted(row["pred"], key=lambda b: b["xyxy"][0])]

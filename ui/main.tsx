@@ -38,6 +38,7 @@ import { NextAction } from "./guidance";
 import { ProjectForm } from "./project";
 import { Capture, Annotator } from "./workspace";
 import { Training, Evaluation } from "./runs";
+import { Events } from "./events";
 import "./style.css";
 
 const steps = [
@@ -46,6 +47,7 @@ const steps = [
   ["Annotate images", ScanLine],
   ["Training", FlaskConical],
   ["Evaluate & export", BarChart3],
+  ["Events", Layers3],
 ] as const;
 function route() {
   return location.hash.slice(1).split("/");
@@ -68,7 +70,7 @@ function Logo() {
 function App() {
   const [path, setPath] = useState(route),
     id = path[0] || "",
-    step = Math.max(0, Math.min(4, Number(path[1]) || 0)),
+    step = Math.max(0, Math.min(5, Number(path[1]) || 0)),
     globalRuns = id === "experiments",
     inProject = !!id && !globalRuns;
   const [projects, setProjects] = useState<Project[]>([]),
@@ -467,7 +469,7 @@ function App() {
                     </button>
                   ))}
                 </nav>
-                <NextAction {...stageProps} step={step} />
+                {step < 5 && <NextAction {...stageProps} step={step} />}
                 <div key={id + "/" + step}>
                   {step === 0 ? (
                     <ProjectForm
@@ -482,6 +484,8 @@ function App() {
                     <Annotator {...stageProps} />
                   ) : step === 3 ? (
                     <Training key={current.project.id} {...stageProps} />
+                  ) : step === 5 ? (
+                    <Events {...stageProps} />
                   ) : (
                     <Evaluation {...stageProps} />
                   )}

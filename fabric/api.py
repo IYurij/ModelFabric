@@ -19,6 +19,7 @@ from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
 from .architectures import SMALL_CNN, SMALL_DETECTOR, inspect_network
 from . import video_jobs
+from .events import router as events_router
 from .store import (
     BUILTIN_ARCHITECTURES,
     CLASSIFIERS,
@@ -43,6 +44,7 @@ from .store import (
 init()
 migrate_examples()
 app = FastAPI(title="ModelFabric", docs_url=None, redoc_url=None)
+app.include_router(events_router)
 ACTIVE = {"training", "validating", "exporting"}
 
 
@@ -372,6 +374,7 @@ def annotate(key: str, data: Annotation):
             check(
                 m["kind"] == "image"
                 and not m["source"]
+                and not m.get("event_source")
                 and changes["group"]
                 and changes["group"].strip(),
                 "Video frames inherit their source group. Other images need a nonempty group name.",
