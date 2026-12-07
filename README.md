@@ -68,6 +68,14 @@ The editor supports sequential classifiers with up to 64 blocks, 16 million para
 
 For a ResNet-18 experiment from scratch, select **ResNet-18 → Starting weights → Random initialization**. Once dependencies are installed, this option and the custom CNN work offline. The training seed controls initialization.
 
+## Train an object detector
+
+In an object detection project, open **Training → Training settings → Starting weights**. The default starts from Torchvision's COCO-trained Faster R-CNN ResNet-50 FPN. Choose **Import a local weights file…** to use a compatible PyTorch state dictionary for the same detector. ModelFabric checks the file before training, saves a project copy and replaces the box predictor so it learns your class names and bounding boxes. Background is handled automatically.
+
+Choose **Random initialization** to train the entire detector, including its ResNet-50 backbone, from scratch. This works offline after installation, even with an empty weights cache.
+
+After training, open **Review results → Try an image** and choose a photo. The overlay shows the predicted classes. Expand **Box coordinates** to see each box's confidence and its left, top, right and bottom edges in pixels on the original photo.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -81,6 +89,8 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\detector_track.py C:\path\to\fasterrcnn_resnet50_fpn_coco-258fb6c6.pth` with the official Torchvision Faster R-CNN weights. The check imports the file, trains on two project classes, verifies coordinates on a wide photo, then trains a second detector from scratch offline and compares PyTorch and ONNX Runtime on frames with and without detections.
 
 Run `.\.venv\Scripts\python tests\custom_architecture.py` to train on horizontal and vertical stripes, check layer shapes and revisions, and compare a restored ZIP with ONNX Runtime in fresh storage.
 

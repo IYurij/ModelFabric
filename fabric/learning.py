@@ -6,7 +6,13 @@ import threading
 import os
 import time
 
-from .store import CLASSIFIER_PREPROCESSING, CLASSIFIERS, MEDIA, ROOT
+from .store import (
+    BUILTIN_ARCHITECTURES,
+    CLASSIFIER_PREPROCESSING,
+    CLASSIFIERS,
+    MEDIA,
+    ROOT,
+)
 
 os.environ.setdefault("TORCH_HOME", str(ROOT / "cache"))
 
@@ -87,6 +93,56 @@ def imported_classifier(stream, architecture):
     return net
 
 
+def detector(classes_with_background, *, frozen_norm):
+    options = dict(min_size=640, max_size=640, box_score_thresh=0.001)
+    if not frozen_norm:
+        return fasterrcnn_resnet50_fpn(
+            weights=None,
+            weights_backbone=None,
+            num_classes=classes_with_background,
+            **options,
+        )
+    # COCO and historical ModelFabric checkpoints use FrozenBatchNorm with eps=0.
+    from torchvision.models.detection import FasterRCNN
+    from torchvision.models.detection.backbone_utils import resnet_fpn_backbone
+    from torchvision.ops.misc import FrozenBatchNorm2d
+
+    backbone = resnet_fpn_backbone(backbone_name="resnet50", weights=None)
+    for layer in backbone.modules():
+        if isinstance(layer, FrozenBatchNorm2d):
+            layer.eps = 0.0
+    return FasterRCNN(backbone, classes_with_background, **options)
+
+
+def detector_from_weights(stream, expected_classes=None):
+    state = load_tensors(stream)
+    scores = state.get("roi_heads.box_predictor.cls_score.weight")
+    if (
+        scores is None
+        or scores.ndim != 2
+        or scores.shape[1] != 1024
+        or scores.shape[0] < 2
+    ):
+        raise ValueError(
+            "Choose a Faster R-CNN ResNet-50 FPN detector state dictionary with a box predictor."
+        )
+    count = scores.shape[0]
+    if expected_classes is not None and count != expected_classes + 1:
+        raise ValueError(
+            "The detector checkpoint does not match the saved project classes."
+        )
+    net = detector(
+        count, frozen_norm="backbone.body.bn1.num_batches_tracked" not in state
+    )
+    try:
+        net.load_state_dict(state, strict=True)
+    except (RuntimeError, ValueError) as exc:
+        raise ValueError(
+            "These weights do not match Faster R-CNN ResNet-50 FPN."
+        ) from exc
+    return net
+
+
 def model_for(architecture, count, pretrained=False, imported=None, definition=None):
     if architecture == "custom_cnn":
         from .architectures import build_network
@@ -99,36 +155,30 @@ def model_for(architecture, count, pretrained=False, imported=None, definition=N
             else classifier(architecture, pretrained)
         )
         replace_output(net, count)
-    elif architecture != "fasterrcnn_resnet50_fpn":
+        return net
+    if architecture != BUILTIN_ARCHITECTURES["detection"]:
         raise ValueError(f"Unsupported model architecture: {architecture}")
-    elif not pretrained:
-        # Recreate the COCO backbone's frozen normalization without fetching its initial weights.
-        from torchvision.models.detection import FasterRCNN
-        from torchvision.models.detection.backbone_utils import resnet_fpn_backbone
-        from torchvision.ops.misc import FrozenBatchNorm2d
-
-        backbone = resnet_fpn_backbone(backbone_name="resnet50", weights=None)
-        net = FasterRCNN(
-            backbone, count + 1, min_size=640, max_size=640, box_score_thresh=0.001
-        )
-        for layer in backbone.modules():
-            if isinstance(layer, FrozenBatchNorm2d):
-                layer.eps = 0.0
-    else:
+    if imported is not None:
+        net = detector_from_weights(imported)
+    elif pretrained:
         net = fasterrcnn_resnet50_fpn(
-            weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT if pretrained else None,
+            weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
             weights_backbone=None,
             min_size=640,
             max_size=640,
             box_score_thresh=0.001,
         )
-        net.roi_heads.box_predictor = FastRCNNPredictor(
-            net.roi_heads.box_predictor.cls_score.in_features, count + 1
-        )
+    else:
+        return detector(count + 1, frozen_norm=False)
+    net.roi_heads.box_predictor = FastRCNNPredictor(
+        net.roi_heads.box_predictor.cls_score.in_features, count + 1
+    )
     return net
 
 
 def restore_model(architecture, count, weights, definition=None):
+    if architecture == BUILTIN_ARCHITECTURES["detection"]:
+        return detector_from_weights(weights, expected_classes=count).eval()
     net = model_for(architecture, count, definition=definition)
     net.load_state_dict(load_tensors(weights))
     return net.eval()

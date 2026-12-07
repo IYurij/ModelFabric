@@ -5,7 +5,7 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
 
-from .store import CLASSIFIERS, ROOT, WEIGHTS, db, get
+from .store import BUILTIN_ARCHITECTURES, CLASSIFIERS, ROOT, WEIGHTS, db, get
 
 RESNET18_FILE = "resnet18-f37072fd.pth"
 RESNET18_URL = "https://download.pytorch.org/models/" + RESNET18_FILE
@@ -19,8 +19,7 @@ def check_classification(project_id):
         raise ValueError("Classifier weights require a classification project.")
 
 
-def import_weights(project_id, upload, architecture="resnet18"):
-    check_classification(project_id)
+def import_weights(project_id, upload, architecture=None):
     return save_weights(
         project_id,
         Path(upload.filename or "weights.pth").name,
@@ -55,10 +54,17 @@ def download_resnet18(project_id):
 def save_weights(
     project_id, filename, source, expected_digest=None, architecture="resnet18"
 ):
-    from .learning import imported_classifier
+    from .learning import detector_from_weights, imported_classifier
 
-    if architecture not in CLASSIFIERS:
-        raise ValueError("Choose a supported classifier architecture.")
+    with db() as con:
+        mode = get(con, "projects", project_id)["mode"]
+    if architecture is None:
+        architecture = BUILTIN_ARCHITECTURES[mode]
+    is_detector = architecture == BUILTIN_ARCHITECTURES["detection"]
+    if not is_detector and architecture not in CLASSIFIERS:
+        raise ValueError("Choose a supported model architecture.")
+    if is_detector != (mode == "detection"):
+        raise ValueError("Choose weights for this project's task type.")
 
     folder = WEIGHTS / project_id
     folder.mkdir(parents=True, exist_ok=True)
@@ -75,11 +81,14 @@ def save_weights(
                 "The downloaded file failed its SHA-256 check. Try downloading it again."
             )
         with path.open("rb") as stream:
-            imported_classifier(stream, architecture)
+            if is_detector:
+                detector_from_weights(stream)
+            else:
+                imported_classifier(stream, architecture)
         with db() as con:
             con.execute("begin immediate")
-            if get(con, "projects", project_id)["mode"] != "classification":
-                raise ValueError("Classifier weights require a classification project.")
+            if get(con, "projects", project_id)["mode"] != mode:
+                raise ValueError("Choose weights for this project's task type.")
             saved = folder / (checksum + ".pth")
             intact = False
             if saved.is_file():

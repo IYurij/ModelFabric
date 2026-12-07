@@ -155,6 +155,43 @@ export function TryImage({
                   );
                 })}
               </svg>
+              {prediction.pred.length > 0 && (
+                <details className="optional">
+                  <summary>
+                    Box coordinates · {prediction.width} × {prediction.height}{" "}
+                    pixels
+                  </summary>
+                  <div className="table-scroll">
+                    <table>
+                      <thead>
+                        <tr>
+                          {[
+                            "Class",
+                            "Confidence",
+                            "Left",
+                            "Top",
+                            "Right",
+                            "Bottom",
+                          ].map((h) => (
+                            <th key={h}>{h}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {prediction.pred.map((box, i) => (
+                          <tr key={i}>
+                            <td>{prediction.classes[box.label]}</td>
+                            <td>{percent(box.score)}</td>
+                            {box.xyxy.map((v, j) => (
+                              <td key={j}>{v.toFixed(1)}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              )}
             </>
           )}
         </div>

@@ -252,139 +252,168 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
           <details className="optional" ref={settings}>
             <summary>Training settings</summary>
             {d.project.mode === "classification" && (
-              <>
-                <label>
-                  Architecture
-                  <select
-                    value={architecture}
-                    disabled={busy}
-                    onChange={(e) => {
-                      setArchitecture(e.target.value);
-                      changeSource("");
-                    }}
-                  >
-                    <option value="resnet18">ResNet-18</option>
-                    <option value="mobilenet_v3_small">
-                      MobileNetV3 Small
-                    </option>
-                    <option value="custom_cnn">Custom CNN</option>
-                  </select>
-                </label>
-                <label>
-                  Starting weights
-                  <select
-                    value={weights}
-                    disabled={busy}
-                    onChange={(e) => {
-                      changeSource(e.target.value);
-                    }}
-                  >
-                    <option value="">{architecture === "custom_cnn" ? "Random initialization" : "Torchvision pretrained weights"}</option>
-                    {architecture === "resnet18" && <option value="random">Random initialization</option>}
-                    {d.imported_weights
-                      .filter(
-                        (s) => (s.architecture ?? "resnet18") === architecture,
-                      )
-                      .map((source) => (
-                        <option key={source.sha256} value={source.sha256}>
-                          {source.filename} · {source.sha256.slice(0, 12)}
-                        </option>
-                      ))}
-                    {d.runs
-                      .filter(
-                        (x) =>
-                          x.best != null &&
-                          !active(x) &&
-                          (x.architecture ?? "resnet18") === architecture,
-                      )
-                      .map((x) => (
-                        <option key={x.id} value={"run-" + x.id}>
-                          Run {x.id.slice(0, 8)} · {date(x.created)}
-                        </option>
-                      ))}
-                    {d.bundles
-                      .filter((x) => x.architecture === architecture)
-                      .map((x) => (
-                        <option key={x.id} value={"zip-" + x.id}>
-                          {x.filename} · {x.id.slice(0, 8)}
-                        </option>
-                      ))}
-                    {architecture !== "custom_cnn" && <option value="import">Import a local weights file…</option>}
-                    <option value="import-zip">
-                      Import a ModelFabric ZIP…
-                    </option>
-                  </select>
-                </label>
-                {editing && d.small_cnn && <ArchitectureEditor project={d.project.id} draft={draft} template={d.small_cnn} update={setDraft} inspection={inspection} act={act} busy={busy}/>}
-                {(weights === "import" || weights === "import-zip") && (
-                  <div className="actions">
-                    <input
-                      ref={weightsPicker}
-                      hidden
-                      aria-label="Local weights file"
-                      type="file"
-                      accept={weights === "import-zip" ? ".zip" : ".pth,.pt"}
-                      disabled={busy}
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (file) void importWeights(file);
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="soft"
-                      disabled={busy}
-                      onClick={() => weightsPicker.current?.click()}
-                    >
-                      {weights === "import-zip"
-                        ? "Choose export ZIP"
-                        : "Choose weights file"}
-                    </button>
-                  </div>
+              <label>
+                Architecture
+                <select
+                  value={architecture}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setArchitecture(e.target.value);
+                    changeSource("");
+                  }}
+                >
+                  <option value="resnet18">ResNet-18</option>
+                  <option value="mobilenet_v3_small">MobileNetV3 Small</option>
+                  <option value="custom_cnn">Custom CNN</option>
+                </select>
+              </label>
+            )}
+            <label>
+              Starting weights
+              <select
+                value={weights}
+                disabled={busy}
+                onChange={(e) => {
+                  changeSource(e.target.value);
+                }}
+              >
+                <option value="">
+                  {architecture === "custom_cnn"
+                    ? "Random initialization"
+                    : "Torchvision pretrained weights"}
+                </option>
+                {(architecture === "resnet18" ||
+                  d.project.mode === "detection") && (
+                  <option value="random">Random initialization</option>
                 )}
-                {weightStatus && <p role="status">{weightStatus}</p>}
-                {weightError && <p role="alert">{weightError}</p>}
-                {selectedWeights && (
-                  <p>
-                    Project copy · SHA-256{" "}
-                    <code className="checksum">{selectedWeights.sha256}</code>
-                  </p>
-                )}
-                {sourceClasses &&
-                  (mismatch ? (
-                    <>
-                      <p>
-                        Class names or their order differ. Source:{" "}
-                        {sourceClasses.join(", ")}. Project:{" "}
-                        {d.project.classes.join(", ")}.
-                      </p>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          checked={replaceHead}
-                          onChange={(e) => setReplaceHead(e.target.checked)}
-                        />
-                        Use a new output layer for the project classes
-                      </label>
-                    </>
-                  ) : (
-                    <p>
-                      Class names and order match. The trained output layer will
-                      be reused.
-                    </p>
+                {d.imported_weights
+                  .filter(
+                    (s) => (s.architecture ?? "resnet18") === architecture,
+                  )
+                  .map((source) => (
+                    <option key={source.sha256} value={source.sha256}>
+                      {source.filename} · {source.sha256.slice(0, 12)}
+                    </option>
                   ))}
-                <label>
-                  Layers to train
-                  <select
-                    value={layers}
-                    onChange={(e) => setLayers(e.target.value)}
-                  >
-                    <option value="full">Full network</option>
-                    <option value="output">Output layer only</option>
-                  </select>
-                </label>
-              </>
+                {d.runs
+                  .filter(
+                    (x) =>
+                      d.project.mode === "classification" &&
+                      x.best != null &&
+                      !active(x) &&
+                      (x.architecture ?? "resnet18") === architecture,
+                  )
+                  .map((x) => (
+                    <option key={x.id} value={"run-" + x.id}>
+                      Run {x.id.slice(0, 8)} · {date(x.created)}
+                    </option>
+                  ))}
+                {d.bundles
+                  .filter((x) => x.architecture === architecture)
+                  .map((x) => (
+                    <option key={x.id} value={"zip-" + x.id}>
+                      {x.filename} · {x.id.slice(0, 8)}
+                    </option>
+                  ))}
+                {architecture !== "custom_cnn" && (
+                  <option value="import">Import a local weights file…</option>
+                )}
+                {d.project.mode === "classification" && (
+                  <option value="import-zip">Import a ModelFabric ZIP…</option>
+                )}
+              </select>
+            </label>
+            {editing && d.small_cnn && (
+              <ArchitectureEditor
+                project={d.project.id}
+                draft={draft}
+                template={d.small_cnn}
+                update={setDraft}
+                inspection={inspection}
+                act={act}
+                busy={busy}
+              />
+            )}
+            {(weights === "import" || weights === "import-zip") && (
+              <div className="actions">
+                <input
+                  ref={weightsPicker}
+                  hidden
+                  aria-label="Local weights file"
+                  type="file"
+                  accept={weights === "import-zip" ? ".zip" : ".pth,.pt"}
+                  disabled={busy}
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void importWeights(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="soft"
+                  disabled={busy}
+                  onClick={() => weightsPicker.current?.click()}
+                >
+                  {weights === "import-zip"
+                    ? "Choose export ZIP"
+                    : "Choose weights file"}
+                </button>
+              </div>
+            )}
+            {weightStatus && <p role="status">{weightStatus}</p>}
+            {weightError && <p role="alert">{weightError}</p>}
+            {selectedWeights && (
+              <p>
+                Project copy · SHA-256{" "}
+                <code className="checksum">{selectedWeights.sha256}</code>
+              </p>
+            )}
+            {sourceClasses &&
+              (mismatch ? (
+                <>
+                  <p>
+                    Class names or their order differ. Source:{" "}
+                    {sourceClasses.join(", ")}. Project:{" "}
+                    {d.project.classes.join(", ")}.
+                  </p>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={replaceHead}
+                      onChange={(e) => setReplaceHead(e.target.checked)}
+                    />
+                    Use a new output layer for the project classes
+                  </label>
+                </>
+              ) : (
+                <p>
+                  Class names and order match. The trained output layer will be
+                  reused.
+                </p>
+              ))}
+            {d.project.mode === "detection" && selectedWeights && (
+              <p>
+                The detector will use a new box predictor for{" "}
+                {d.project.classes.join(", ")} and background.
+              </p>
+            )}
+            {d.project.mode === "detection" && weights === "random" && (
+              <p>
+                The detector and its ResNet-50 backbone will train from scratch.
+              </p>
+            )}
+            {d.project.mode === "classification" && (
+              <label>
+                Layers to train
+                <select
+                  value={layers}
+                  onChange={(e) => setLayers(e.target.value)}
+                >
+                  <option value="full">Full network</option>
+                  <option value="output">Output layer only</option>
+                </select>
+              </label>
             )}
             <div className="line-fields">
               <label>

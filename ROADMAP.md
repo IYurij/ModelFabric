@@ -39,11 +39,11 @@ Use an official Torchvision ResNet-18 state dictionary downloaded to disk as the
 
 ## Object detection track
 
-Detector weight import builds on the external weights workflow from [step 09](#step-09). It can proceed alongside the classifier architecture editor.
+Detection projects can start from Torchvision COCO weights, a compatible local detector checkpoint or random initialization. The [detector guide](README.md#train-an-object-detector) covers training and inspecting boxes in original-image coordinates.
 
-- [ ] **23. Import weights for the supported Faster R-CNN detector.** Accept a compatible detector state dictionary and flag a classifier file before training. <a name="step-23"></a>
-- [ ] **24. Adapt the detector head to the project's classes.** After a short run, inspect predicted class names and box coordinates on a wide image. <a name="step-24"></a>
-- [ ] **25. Train the detector and its backbone from random initialization.** With the cache empty and network disconnected, complete a short run and verify ONNX output for a frame with boxes and a frame with no detections. <a name="step-25"></a>
+- [x] **23. Import weights for the supported Faster R-CNN detector.** Accept a compatible detector state dictionary and flag a classifier file before training. <a name="step-23"></a>
+- [x] **24. Adapt the detector head to the project's classes.** After a short run, inspect predicted class names and box coordinates on a wide image. <a name="step-24"></a>
+- [x] **25. Train the detector and its backbone from random initialization.** With the cache empty and network disconnected, complete a short run and verify ONNX output for a frame with boxes and a frame with no detections. <a name="step-25"></a>
 
 ## Analyze a whole video
 

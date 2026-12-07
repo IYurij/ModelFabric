@@ -394,7 +394,8 @@ def annotate(key: str, data: Annotation):
 def upload_weights(
     key: str,
     file: UploadFile = File(...),
-    architecture: Literal["resnet18", "mobilenet_v3_small"] = "resnet18",
+    architecture: Literal["resnet18", "mobilenet_v3_small", "fasterrcnn_resnet50_fpn"]
+    | None = None,
 ):
     from .weights import import_weights
 
@@ -534,11 +535,12 @@ def train(key: str, config: Training):
         check(
             not config.random_init
             or (
-                architecture in ("resnet18", "custom_cnn")
+                architecture
+                in ("resnet18", "custom_cnn", BUILTIN_ARCHITECTURES["detection"])
                 and not reusing
                 and config.weights_sha256 is None
             ),
-            "Random initialization needs a new ResNet-18 or custom CNN.",
+            "Select a supported architecture and start a new run without source weights for random initialization.",
         )
         check(
             config.definition is None or architecture == "custom_cnn",
@@ -606,10 +608,6 @@ def train(key: str, config: Training):
             )
             snap["source_classes"] = source_classes
         if config.weights_sha256 is not None:
-            check(
-                p["mode"] == "classification",
-                "Imported classifier weights require classification.",
-            )
             source = con.execute(
                 "select filename,sha256,architecture from imported_weights where project=? and sha256=?",
                 (key, config.weights_sha256),

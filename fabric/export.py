@@ -42,7 +42,8 @@ def compare(a, b, threshold):
     left, right = filtered(a), filtered(b)
     if len(left) != len(right):
         raise ValueError(
-            "ONNX returned a different number of detections at the selected threshold."
+            f"Detection counts differ at confidence threshold {threshold:g} "
+            f"(PyTorch {len(left)}, ONNX Runtime {len(right)})."
         )
     for rect, label, score in sorted(left, key=lambda b: -b[2]):
         options = [
@@ -55,7 +56,8 @@ def compare(a, b, threshold):
             index < 0 or not np.allclose(rect, right[index][0], atol=0.15)
         ):
             raise ValueError(
-                "ONNX bounding boxes, classes or confidence scores differ from PyTorch."
+                f"At confidence threshold {threshold:g}, ONNX Runtime could not match a PyTorch "
+                f"box with class ID {label} and score {score:.4f} within the export tolerances."
             )
         right.pop(index)
     return len(left)
