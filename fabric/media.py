@@ -103,6 +103,10 @@ def image_from(con, project, stream, name, **extra):
 
 
 def import_files(project, files, paths, coco, folder_labels):
+    return len(import_media_ids(project, files, paths, coco, folder_labels))
+
+
+def import_media_ids(project, files, paths, coco, folder_labels):
     with db() as con:
         con.execute("begin immediate")
         p = get(con, "projects", project)
@@ -130,7 +134,7 @@ def import_files(project, files, paths, coco, folder_labels):
                                 "-select_streams",
                                 "v:0",
                                 "-show_entries",
-                                "stream=width,height:format=duration",
+                                "stream=width,height,nb_frames:format=duration",
                                 "-of",
                                 "json",
                                 str(temp),
@@ -146,7 +150,8 @@ def import_files(project, files, paths, coco, folder_labels):
                     with temp.open("rb") as src:
                         digest = hashlib.file_digest(src, "sha256").hexdigest()
                     target = MEDIA / (digest + suffix)
-                    temp.replace(target)
+                    if not target.is_file():
+                        temp.replace(target)
                     m = add(
                         con,
                         project,
@@ -184,7 +189,7 @@ def import_files(project, files, paths, coco, folder_labels):
                 "COCO import requires an object detection project.",
             )
             apply_coco(con, p, by_name, coco, seen)
-        return len(imported)
+    return [item["id"] for item in imported]
 
 
 def apply_coco(con, p, by_name, coco, new_ids):

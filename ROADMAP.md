@@ -47,14 +47,14 @@ Detection projects support ResNet-50 FPN, MobileNetV3 Large FPN and editable Fas
 
 ## Analyze a whole video
 
-Today, importing a video lets you inspect it and extract stills for an image dataset. A trained model and a local video file are enough to start this section independently of detector weight import in [step 23](#step-23). The first deliverable is a result you can play back and inspect from beginning to end.
+Choose a trained run and a local clip in **Evaluate & export**. The saved analysis includes a timestamped prediction for each frame and shot-local IDs for detected objects. See the [video analysis guide](README.md#analyze-a-whole-video) for playback, seeking and cancellation.
 
-- [ ] **26. Decode a clip in presentation order.** Read frames and their source timestamps with FFmpeg. Check a variable-frame-rate fixture with numbered frames against its known timestamps, including the last frame. <a name="step-26"></a>
-- [ ] **27. Run an image classifier over the clip.** Save the source, model run, timestamp and prediction for each analyzed frame. On a clip that changes from horizontal to vertical stripes, verify that predictions match the same model on the corresponding stills. <a name="step-27"></a>
-- [ ] **28. Run an object detector over the clip.** Save boxes in original-frame coordinates. Verify alignment on a wide clip with a moving object and an empty interval. <a name="step-28"></a>
-- [ ] **29. Play and seek through the analysis.** Show predictions at the corresponding video time. Seek backwards across a scene change and check that a box from the later scene disappears. <a name="step-29"></a>
-- [ ] **30. Track objects within a shot.** Give each tracked object an ID. On a fixture with two objects of the same class, follow the same one across frames and reset the tracks at a camera cut. <a name="step-30"></a>
-- [ ] **31. Save and reopen a video analysis.** Stream frames through a background job with progress and cancellation. Close the tab during a run, reopen the result and seek to the same tracks. Cancel a second run and verify that its status and timeline show how far it got. <a name="step-31"></a>
+- [x] **26. Decode a clip in presentation order.** Read frames and their source timestamps with FFmpeg. Check a variable-frame-rate fixture with numbered frames against its known timestamps, including the last frame. <a name="step-26"></a>
+- [x] **27. Run an image classifier over the clip.** Save the source, model run, timestamp and prediction for each analyzed frame. On a clip that changes from horizontal to vertical stripes, verify that predictions match the same model on the corresponding stills. <a name="step-27"></a>
+- [x] **28. Run an object detector over the clip.** Save boxes in original-frame coordinates. Verify alignment on a wide clip with a moving object and an empty interval. <a name="step-28"></a>
+- [x] **29. Play and seek through the analysis.** Show predictions at the corresponding video time. Seek backwards across a scene change and check that a box from the later scene disappears. <a name="step-29"></a>
+- [x] **30. Track objects within a shot.** Give each tracked object an ID. On a fixture with two objects of the same class, follow the same one across frames and reset the tracks at a camera cut. <a name="step-30"></a>
+- [x] **31. Save and reopen a video analysis.** Stream frames through a background job with progress and cancellation. Close the tab during a run, reopen the result and seek to the same tracks. Cancel a second run and verify that its status and timeline show how far it got. <a name="step-31"></a>
 
 ## Recognize and record events
 

@@ -28,6 +28,7 @@ import {
   WeightSource,
 } from "./types";
 import { TryImage } from "./try-image";
+import { VideoAnalysis } from "./video-analysis";
 import { Split } from "./workspace";
 import { CompareRuns } from "./compare-runs";
 import { ArchitectureEditor, useInspection } from "./architecture-editor";
@@ -1035,6 +1036,7 @@ function RunEvaluation({ r, props }: { r: Run; props: StageProps }) {
             bearingExample={["bearing", "legacy-bearing"].includes(d.project.template ?? "")}
             disabled={active(r)}
           />
+          <VideoAnalysis r={r} props={props} />
           {controls}
         </Results>
       ) : (
@@ -1048,9 +1050,8 @@ function RunEvaluation({ r, props }: { r: Run; props: StageProps }) {
 }
 export function Evaluation(props: StageProps) {
   const { d, go } = props,
-    [id, setId] = useState(props.runId),
     runs = d.runs.filter((r) => r.best !== null),
-    r = runs.find((x) => x.id === id) ?? runs[0];
+    r = runs.find((x) => x.id === props.runId) ?? runs[0];
   return (
     <div className="stack">
       {r ? (
@@ -1058,7 +1059,7 @@ export function Evaluation(props: StageProps) {
           <section className="panel">
             <label>
               Experiment
-              <select value={r.id} onChange={(e) => setId(e.target.value)}>
+              <select value={r.id} onChange={(e) => go(4, e.target.value)}>
                 {runs.map((x) => (
                   <option key={x.id} value={x.id}>
                     {date(x.created)} · {x.id.slice(0, 6)} · {x.version}

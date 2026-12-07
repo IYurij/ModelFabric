@@ -1141,6 +1141,17 @@ progress {
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   gap: 12px;
 }
+.video-analysis > label,
+.analysis-timeline {
+  margin-top: 16px;
+}
+.analysis-timeline input[type="range"] {
+  width: 100%;
+}
+.analysis-timeline .line-fields {
+  max-width: 340px;
+  margin-top: 12px;
+}
 .detector-comparison figure { margin: 0; }
 .detector-comparison .overlay { height: auto; }
 .examples b,

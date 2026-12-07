@@ -336,6 +336,17 @@ def decode_prediction(out, mode, item, geometry):
 _preview_lock = threading.Lock()
 
 
+def predict_image(net, image, mode, threshold, device):
+    batch, geometry = prepare(image, mode)
+    item = dict(width=image.width, height=image.height)
+    prediction = decode_prediction(net(batch[None].to(device)), mode, item, geometry)
+    if mode == "detection":
+        prediction["pred"] = [
+            box for box in prediction["pred"] if box["score"] >= threshold
+        ]
+    return prediction
+
+
 @torch.inference_mode()
 def preview_image(weights, architecture, project, threshold, stream, definition=None):
     with _preview_lock:
@@ -345,14 +356,9 @@ def preview_image(weights, architecture, project, threshold, stream, definition=
         except (OSError, Image.DecompressionBombError) as exc:
             raise ValueError("Choose a readable image file.") from exc
         mode = project["mode"]
-        batch, geometry = prepare(image, mode)
         net = restore_model(architecture, len(project["classes"]), weights, definition)
         item = dict(width=image.width, height=image.height)
-        prediction = decode_prediction(net(batch[None]), mode, item, geometry)
-        if mode == "detection":
-            prediction["pred"] = [
-                box for box in prediction["pred"] if box["score"] >= threshold
-            ]
+        prediction = predict_image(net, image, mode, threshold, "cpu")
         image.thumbnail((1000, 800))
         buf = io.BytesIO()
         image.save(buf, "JPEG", quality=85)

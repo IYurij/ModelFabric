@@ -68,6 +68,15 @@ def init():
             filename text not null, primary key(project, sha256));
         create table if not exists bundles(
             id text primary key, project text not null references projects(id), data text not null);
+        create table if not exists video_analyses(
+            id text primary key, run text not null references runs(id),
+            source text not null references media(id), data text not null);
+        create index if not exists analysis_run on video_analyses(run);
+        create table if not exists video_frames(
+            analysis text not null references video_analyses(id), number integer not null,
+            time real not null, data text not null, offset integer not null, length integer not null,
+            primary key(analysis, number));
+        create index if not exists analysis_time on video_frames(analysis,time);
         """)
         con.execute("begin immediate")
         if "architecture" not in {

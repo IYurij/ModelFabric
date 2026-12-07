@@ -86,6 +86,14 @@ Open **Compare experiments** after training two detectors on the same dataset ve
 
 After training, open **Review results → Try an image** and choose a photo. The overlay shows the predicted classes. Expand **Box coordinates** to see each box's confidence and its left, top, right and bottom edges in pixels on the original photo.
 
+## Analyze a whole video
+
+In **Evaluate & export**, select a trained experiment and open **Analyze a whole video**. Select an existing project video or use **Choose video file**, then **Analyze video**. The worker uses the saved checkpoint, class order and validated confidence threshold. You can close the browser while it runs.
+
+Choose a **Saved analysis** to play the frames at their source timing, step one frame at a time or jump to a time in seconds from the first frame. Playback uses silent frame previews. The classifier shows a label and score for each frame. The detector draws boxes in original-frame coordinates and assigns track IDs within each shot. Tracking uses box overlap and motion. Sharp changes in the image can start a new shot, and prolonged occlusion or crossings can break a track.
+
+**Cancel analysis** keeps the processed portion available for review. Frame timestamps, predictions, track IDs and progress are stored in the local SQLite database. Preview images are streamed to disk under `workspace/video-analyses`. Analysis leaves the training split and model evaluation scores intact.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -99,6 +107,8 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\video_analysis.py` to check variable-rate timestamps, classifier and detector agreement with stills, shot-local tracking, seeking and cancellation in isolated storage.
 
 Run `.\.venv\Scripts\python tests\detector_track.py C:\path\to\fasterrcnn_resnet50_fpn_coco-258fb6c6.pth` with the official Torchvision Faster R-CNN weights. The check imports the file, trains on two project classes, verifies coordinates on a wide photo, then trains a second detector from scratch offline and compares PyTorch and ONNX Runtime on frames with and without detections.
 

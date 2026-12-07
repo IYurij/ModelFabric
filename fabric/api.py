@@ -8,16 +8,17 @@ from pathlib import Path
 from typing import Literal
 
 import psutil
-from fastapi import FastAPI, File, Form, Request, UploadFile
+from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
-from .media import check, extract, import_files, thumbnail, validate_box
+from .media import check, extract, import_media_ids, thumbnail, validate_box
 from .sample import _render_bearing, sample_data, practice_frames, check_practice
 from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
 from .architectures import SMALL_CNN, SMALL_DETECTOR, inspect_network
+from . import video_jobs
 from .store import (
     BUILTIN_ARCHITECTURES,
     CLASSIFIERS,
@@ -287,7 +288,8 @@ def ingest(
 ):
     names = json.loads(paths) or [f.filename for f in files]
     annotations = json.load(coco.file) if coco else None
-    return {"imported": import_files(key, files, names, annotations, folders)}
+    ids = import_media_ids(key, files, names, annotations, folders)
+    return {"imported": len(ids), "ids": ids}
 
 
 @app.get("/api/media/{key}/file")
@@ -507,6 +509,7 @@ def launch(con, r, action):
 
 
 def idle(con):
+    video_jobs.ensure_idle(con)
     for row in con.execute(
         "select data from runs where json_extract(data,'$.status') in ('training','exporting','validating')"
     ):
@@ -514,6 +517,39 @@ def idle(con):
             live_run(con, json.loads(row[0]))["status"] not in ACTIVE,
             "Wait for the current operation to finish.",
         )
+
+
+class VideoAnalysis(BaseModel):
+    run: str
+    source: str
+
+
+@app.post("/api/video-analyses")
+def start_video_analysis(request: VideoAnalysis):
+    with db() as con:
+        con.execute("begin immediate")
+        idle(con)
+        return video_jobs.start(con, request.run, request.source)
+
+
+@app.get("/api/video-analyses")
+def video_history(run: str):
+    return video_jobs.history(run)
+
+
+@app.post("/api/video-analyses/{key}/cancel")
+def cancel_video(key: str):
+    return video_jobs.cancel(key)
+
+
+@app.get("/api/video-analyses/{key}/frames")
+def video_frames(
+    key: str,
+    start: int = Query(0, ge=0),
+    count: int = Query(12, ge=1, le=24),
+    at: float | None = Query(None, ge=0, allow_inf_nan=False),
+):
+    return video_jobs.frame_page(key, start, count, at)
 
 
 @app.post("/api/projects/{key}/train")
