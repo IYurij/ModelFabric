@@ -76,6 +76,7 @@ export function ArchitectureEditor({
   project,
   busy,
   act,
+  features,
 }: {
   draft: Definition;
   template: Definition;
@@ -84,8 +85,9 @@ export function ArchitectureEditor({
   project: string;
   busy: boolean;
   act: Act;
+  features?: number;
 }) {
-  const [insert, setInsert] = useState("Conv2D");
+  const [insert, setInsert] = useState(features ? "Dense" : "Conv2D");
   const blocks = draft.blocks;
   const detector = template.anchor_sizes !== undefined;
   const anchors = draft.anchor_sizes ?? [];
@@ -105,13 +107,22 @@ export function ArchitectureEditor({
       <legend>Architecture editor</legend>
       <div className="actions">
         <button className="soft" type="button" onClick={() => update(template)}>
-          {detector ? "Copy detector template" : "Copy small CNN template"}
+          {features
+            ? "Copy dense template"
+            : detector
+              ? "Copy detector template"
+              : "Copy small CNN template"}
         </button>
         <button className="soft" type="button" onClick={() => change([])}>
           Start empty
         </button>
       </div>
-      <p>Input · RGB image · {detector ? "3 × 640 × 640" : "3 × 224 × 224"}</p>
+      <p>
+        {features
+          ? "Input · " + features + " numeric features"
+          : "Input · RGB image · " +
+            (detector ? "3 × 640 × 640" : "3 × 224 × 224")}
+      </p>
       {blocks.map((block, i) => {
         const layer = inspection?.info?.layers[i];
         return (
@@ -211,11 +222,13 @@ export function ArchitectureEditor({
         <label>
           Block to add
           <select value={insert} onChange={(e) => setInsert(e.target.value)}>
-            {(detector
-              ? defaults.filter(
-                  (b) => b.type !== "Dense" && b.type !== "Flatten",
-                )
-              : defaults
+            {(features
+              ? defaults.filter((b) => b.type === "Dense" || b.type === "ReLU")
+              : detector
+                ? defaults.filter(
+                    (b) => b.type !== "Dense" && b.type !== "Flatten",
+                  )
+                : defaults
             ).map((b) => (
               <option key={b.type}>{b.type}</option>
             ))}

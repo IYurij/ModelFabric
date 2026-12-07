@@ -20,9 +20,12 @@ export type Project = {
   decision: string;
   goals: Goal[];
   images?: number;
+  rows?: number;
   experiments?: number;
 };
 export type Box = { label: number; xyxy: number[] };
+export type TableProject = Omit<Project,"mode"> & {mode:"tabular"};
+export type StudioProject = Project | TableProject;
 export type Media = {
   id: string;
   name: string;
@@ -61,6 +64,8 @@ export type Run = {
   config: { epochs: number; device: string; seed: number; parent_run?: string; bundle_id?: string; layers?: string; random_init?: boolean };
   parity?: { frames: number };
 };
+export type TableRun = Pick<Run,"id"|"status"|"created"|"version"|"error"|"stage"> & {architecture:string;table_revision:number};
+export type TableDetail = {project:TableProject;table:import("./tabular").Dataset|null;runs:TableRun[]};
 export type Detail = {
   small_detector: Definition | null;
   small_cnn: Definition | null;
@@ -124,6 +129,7 @@ export type Result = {
   goals: (Goal & { actual: number | null; passed: boolean | null })[];
 };
 export const modes = {
+  tabular: "Tabular data",
   classification: "Classification",
   detection: "Object detection",
 };
@@ -157,7 +163,7 @@ export const metricNames: Record<string, string> = {
   map: "mAP",
   latency: "Inference time",
 };
-export const active = (r: Run) =>
+export const active = (r: Pick<Run,"status">) =>
   ["training", "validating", "exporting"].includes(r.status);
 export const percent = (v: number | null | undefined) =>
   v == null

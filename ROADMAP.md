@@ -102,14 +102,14 @@ Connect observation sources to the roles, states and actions in a saved scenario
 
 The CSV workflow in steps [54](#step-54)–[60](#step-60) can begin after [step 14](#step-14). The tabular network in [step 61](#step-61) also uses the architecture editor from [step 20](#step-20).
 
-- [ ] **54. Preview a CSV in a tabular project.** Show headers and sample rows before import. Use a malformed fixture to verify that the error identifies the affected row. <a name="step-54"></a>
-- [ ] **55. Choose numeric features and a classification target.** Reopen the project and verify the saved choices. Check that the target column is excluded from model inputs. <a name="step-55"></a>
-- [ ] **56. Split and normalize tabular data.** Keep related rows in the same split when a group column is selected. Change a test value and verify that training means and scales stay identical. <a name="step-56"></a>
-- [ ] **57. Add a majority-class baseline.** Predict the most frequent training class. Verify the reported correct count by hand on a ten-row fixture. <a name="step-57"></a>
-- [ ] **58. Train logistic regression and add “Try a row.”** Beat the majority baseline on a linearly separable fixture and return a class for a newly entered row. <a name="step-58"></a>
-- [ ] **59. Export a tabular classifier.** Preserve feature order and normalization. Feed the same raw row to the UI and the exported pipeline and compare predictions. <a name="step-59"></a>
-- [ ] **60. Add a numeric target, linear regression and mean absolute error.** Fit `y = 2x + 3`, check predictions on new rows and verify the reported error in the target's units. <a name="step-60"></a>
-- [ ] **61. Use Dense and ReLU blocks on tabular inputs.** Build a network for XOR and compare it with logistic regression. Show the rows where the extra layer changes the outcome. <a name="step-61"></a>
+- [x] **54. Preview a CSV in a tabular project.** Show headers and sample rows before import. Use a malformed fixture to verify that the error identifies the affected row. <a name="step-54"></a>
+- [x] **55. Choose numeric features and a classification target.** Reopen the project and verify the saved choices. Check that the target column is excluded from model inputs. <a name="step-55"></a>
+- [x] **56. Split and normalize tabular data.** Keep related rows in the same split when a group column is selected. Change a test value and verify that training means and scales stay identical. <a name="step-56"></a>
+- [x] **57. Add a majority-class baseline.** Predict the most frequent training class. Verify the reported correct count by hand on a ten-row fixture. <a name="step-57"></a>
+- [x] **58. Train logistic regression and add “Try a row.”** Beat the majority baseline on a linearly separable fixture and return a class for a newly entered row. <a name="step-58"></a>
+- [x] **59. Export a tabular classifier.** Preserve feature order and normalization. Feed the same raw row to the UI and the exported pipeline and compare predictions. <a name="step-59"></a>
+- [x] **60. Add a numeric target, linear regression and mean absolute error.** Fit `y = 2x + 3`, check predictions on new rows and verify the reported error in the target's units. <a name="step-60"></a>
+- [x] **61. Use Dense and ReLU blocks on tabular inputs.** Build a network for XOR and compare it with logistic regression. Show the rows where the extra layer changes the outcome. <a name="step-61"></a>
 
 ## Program weights with WSP and iWSP
 

@@ -20,6 +20,7 @@ import {
   ScanLine,
   Search,
   Target,
+  Table2,
   X,
 } from "lucide-react";
 import {
@@ -28,6 +29,7 @@ import {
   api,
   date,
   Detail,
+  TableDetail, StudioProject, TableRun,
   Mode,
   modes,
   Project,
@@ -39,6 +41,7 @@ import { ProjectForm } from "./project";
 import { Capture, Annotator } from "./workspace";
 import { Training, Evaluation } from "./runs";
 import { Events } from "./events";
+import { Tabular } from "./tabular";
 import "./style.css";
 
 const steps = [
@@ -48,6 +51,12 @@ const steps = [
   ["Training", FlaskConical],
   ["Evaluate & export", BarChart3],
   ["Events", Layers3],
+] as const;
+const tableSteps = [
+  ["Task", Target],
+  ["CSV & columns", Table2],
+  ["Training", FlaskConical],
+  ["Results", BarChart3],
 ] as const;
 function route() {
   return location.hash.slice(1).split("/");
@@ -73,9 +82,9 @@ function App() {
     step = Math.max(0, Math.min(5, Number(path[1]) || 0)),
     globalRuns = id === "experiments",
     inProject = !!id && !globalRuns;
-  const [projects, setProjects] = useState<Project[]>([]),
-    [detail, setDetail] = useState<Detail | null>(null),
-    [allRuns, setAllRuns] = useState<{ r: Run; p: Project }[]>([]);
+  const [projects, setProjects] = useState<StudioProject[]>([]),
+    [detail, setDetail] = useState<Detail | TableDetail | null>(null),
+    [allRuns, setAllRuns] = useState<{ r: Run | TableRun; p: StudioProject }[]>([]);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState<{ text: string; error: boolean } | null>(
       null,
@@ -91,13 +100,13 @@ function App() {
   const routeRef = useRef(id);
   routeRef.current = id;
   const refresh = useCallback(async () => {
-    const ps = await api<Project[]>("projects");
+    const ps = await api<StudioProject[]>("projects");
     setProjects(ps);
     if (inProject) {
-      const d = await api<Detail>("projects/" + id);
+      const d = await api<Detail | TableDetail>("projects/" + id);
       if (routeRef.current === id) setDetail(d);
     } else if (globalRuns) {
-      const list = await api<{ r: Run; p: Project }[]>("experiments");
+      const list = await api<{ r: Run | TableRun; p: StudioProject }[]>("experiments");
       if (routeRef.current === id) setAllRuns(list);
     }
   }, [id, inProject, globalRuns]);
@@ -147,6 +156,8 @@ function App() {
   };
   const go = (s: number, run = "") => navigate(id, s, run);
   const current = inProject && detail?.project.id === id ? detail : null;
+  const isTable = current && "table" in current;
+  const workflow = isTable ? tableSteps : steps;
   const example = async (mode: Mode) => {
     let p: Project | undefined;
     if (
@@ -168,11 +179,11 @@ function App() {
   };
   const stageProps = current
     ? {
-        d: current,
+
         busy,
         act,
         go,
-        runId: step === 2 ? "" : path[2] || "",
+        runId: step === 2 && !isTable ? "" : path[2] || "",
         imageId: step === 2 ? path[2] : undefined,
       }
     : null;
@@ -208,7 +219,7 @@ function App() {
         {current && (
           <>
             <div className="nav-title project-nav-title">Workflow</div>
-            {steps.map(([n, I], i) => (
+            {workflow.map(([n, I], i) => (
               <button
                 className={"nav " + (step === i ? "sub-on" : "")}
                 key={n}
@@ -264,9 +275,7 @@ function App() {
               <div className="page-head">
                 <div>
                   <h1>Workspace</h1>
-                  <p>
-                    Your computer vision projects, datasets and experiments.
-                  </p>
+                  <p>Your projects, datasets and experiments.</p>
                 </div>
                 <button className="primary" onClick={openCreate}>
                   <Plus />
@@ -366,14 +375,28 @@ function App() {
                 {filtered.length ? (
                   <div className="project-rows">
                     {filtered.map((p) => (
-                      <button key={p.id} onClick={() => navigate(p.id)}>
+                      <button
+                        key={p.id}
+                        onClick={() =>
+                          navigate(p.id, p.mode === "tabular" ? 1 : 0)
+                        }
+                      >
                         <span className="stat-icon s0">
-                          {p.mode === "detection" ? <ScanLine /> : <Layers3 />}
+                          {p.mode === "tabular" ? (
+                            <Table2 />
+                          ) : p.mode === "detection" ? (
+                            <ScanLine />
+                          ) : (
+                            <Layers3 />
+                          )}
                         </span>
                         <span>
                           <b>{p.name}</b>
                           <small>
-                            {modes[p.mode]} · {p.images} images
+                            {modes[p.mode]} ·{" "}
+                            {p.mode === "tabular"
+                              ? p.rows + " rows"
+                              : p.images + " images"}
                           </small>
                         </span>
                         <ChevronRight />
@@ -393,7 +416,7 @@ function App() {
                     <p>
                       {projects.length
                         ? "Try a different search or filter."
-                        : "Create a project to classify images or detect objects."}
+                        : "Create a project with images or a CSV dataset."}
                     </p>
                     {!projects.length && (
                       <button className="soft" onClick={openCreate}>
@@ -432,7 +455,9 @@ function App() {
                   <div className="empty">
                     <FlaskConical />
                     <h3>No experiments yet</h3>
-                    <p>Start training in a project with annotated images.</p>
+                    <p>
+                      Start training from a project with a prepared dataset.
+                    </p>
                   </div>
                 )}
               </section>
@@ -450,15 +475,23 @@ function App() {
                     <h1>{current.project.name}</h1>
                   </div>
                   <span className="pill">
-                    <Images size={15} />
-                    {
-                      current.media.filter((m) => m.kind === "image").length
-                    }{" "}
-                    images
+                    {isTable ? (
+                      <>
+                        <Table2 size={15} /> {current.table?.count ?? 0} rows
+                      </>
+                    ) : (
+                      <>
+                        <Images size={15} />
+                        {
+                          current.media.filter((m) => m.kind === "image").length
+                        }{" "}
+                        images
+                      </>
+                    )}
                   </span>
                 </div>
                 <nav className="steps" aria-label="Project workflow">
-                  {steps.map(([n, I], i) => (
+                  {workflow.map(([n, I], i) => (
                     <button
                       className={step === i ? "on" : ""}
                       key={n}
@@ -469,7 +502,9 @@ function App() {
                     </button>
                   ))}
                 </nav>
-                {step < 5 && <NextAction {...stageProps} step={step} />}
+                {!isTable && step < 5 && (
+                  <NextAction {...stageProps} d={current} step={step} />
+                )}
                 <div key={id + "/" + step}>
                   {step === 0 ? (
                     <ProjectForm
@@ -478,16 +513,18 @@ function App() {
                       act={act}
                       onDone={() => {}}
                     />
+                  ) : isTable ? (
+                    <Tabular {...stageProps} d={current} step={step} />
                   ) : step === 1 ? (
-                    <Capture {...stageProps} />
+                    <Capture {...stageProps} d={current} />
                   ) : step === 2 ? (
-                    <Annotator {...stageProps} />
+                    <Annotator {...stageProps} d={current} />
                   ) : step === 3 ? (
-                    <Training key={current.project.id} {...stageProps} />
+                    <Training key={current.project.id} {...stageProps} d={current} />
                   ) : step === 5 ? (
-                    <Events {...stageProps} />
+                    <Events {...stageProps} d={current} />
                   ) : (
-                    <Evaluation {...stageProps} />
+                    <Evaluation {...stageProps} d={current} />
                   )}
                 </div>
               </>

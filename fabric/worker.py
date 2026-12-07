@@ -17,6 +17,11 @@ from .store import (
 
 
 def run(key, action):
+    if action == "table":
+        from .tabular import fit_table
+
+        fit_table(key)
+        return
     import torch
     from .learning import (
         evaluate,

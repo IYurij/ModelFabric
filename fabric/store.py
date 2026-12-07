@@ -56,6 +56,8 @@ def init():
         con.executescript("""
         create table if not exists projects(
             id text primary key, data text not null, created text not null);
+        create table if not exists tabular_datasets(
+            project text primary key references projects(id), data text not null);
         create table if not exists media(
             id text primary key, project text not null references projects(id),
             data text not null);

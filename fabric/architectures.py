@@ -36,7 +36,7 @@ SMALL_DETECTOR = {
 }
 
 
-def inspect_network(spec, classes, mode="classification"):
+def inspect_network(spec, classes, mode="classification", features=None):
     detection = mode == "detection"
     fields = set(SMALL_DETECTOR if detection else SMALL_CNN)
     if (
@@ -50,7 +50,9 @@ def inspect_network(spec, classes, mode="classification"):
     if not isinstance(blocks, list) or not 1 <= len(blocks) <= 64:
         raise ValueError("Add between 1 and 64 blocks.")
     input_size = 640 if detection else 224
-    shape = [3, input_size, input_size]
+    if mode == "tabular" and (not isinstance(features, int) or features < 1):
+        raise ValueError("Select numeric input features first.")
+    shape = [features] if mode == "tabular" else [3, input_size, input_size]
     layers = []
     total = 0
     for number, block in enumerate(blocks, 1):

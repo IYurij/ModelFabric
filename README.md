@@ -1,11 +1,12 @@
 # ModelFabric
 
-ModelFabric is a local computer vision studio for Windows. Use its browser interface to annotate images, train a PyTorch model on your own data, inspect mistakes and export a model verified with ONNX Runtime. Images and training runs stay on your computer.
+ModelFabric is a local machine learning studio for Windows. Use its browser interface to annotate images, review video events or train a model on a CSV. Vision models export with ONNX Runtime verification. Tabular models export with their preprocessing and a standalone NumPy predictor.
 
 | What should the model tell you? | Project type | Starter model |
 | --- | --- | --- |
 | “Does this bearing have a crack?” Choose one label for the whole image. | Image classification | ResNet-18 or MobileNetV3 Small |
 | “Where are the cracks?” Draw a bounding box around each defect. | Object detection | Faster R-CNN ResNet-50 FPN |
+| “Which grade applies to this row?” or “What value should I expect?” | Tabular data | Majority class, logistic or linear regression, dense classifier |
 
 For planned features and their acceptance criteria, see the [ModelFabric Roadmap](ROADMAP.md).
 
@@ -105,6 +106,16 @@ Open **Events** in a project and choose **New scenario**. Start with **Parcel te
 5. Use **Play event with context** to inspect the approach and departure. Confirm or reject the candidate and correct the plate if needed. **Download event record** exports a ZIP with the prediction, review, rule revision, model run IDs, source frames, plate crops and links that reopen the evidence in this local workspace.
 6. Under **Source recording and evaluation split**, group clips from the same recording and reserve independent recordings as **Held out**. Mark expected intervals and readable plates under **Reference events**, then confirm the reference list is complete, including clips with zero expected events. **Compare this clip** opens misses and false alarms. **Evaluate held-out recordings** uses the most recent connected trial for each clip on the current rule revision. It matches each final action to at most one reference on the same track within your time tolerance and reports precision, recall, mean absolute timing error and correct readings among all readable references. Scores use the original predictions, including uncertain candidates. Known recordings used to fit or select a local checkpoint are excluded.
 
+## Train on tabular data
+
+1. In **New project**, choose **Predict a value from a row**. Pick a UTF-8, comma-separated CSV with unique column names. Review its headers and sample rows, then select **Import CSV**. A malformed record is reported by its source line.
+2. Select a class label or numeric target and the numeric input features in the order you want to export them. For regression you can enter the target unit. If several rows describe the same batch, person or recording, select its group column. **Save columns & view split** shows the actual sizes. The split targets 70/15/15 using seed 42 and needs at least three independent rows or groups. Means and standard deviations come from the training rows. A constant feature uses a scale of one.
+3. For class labels, try **Majority class** and **Logistic regression** first. The baseline picks the most frequent training label, breaking ties alphabetically. For a numeric target, choose **Linear regression** and inspect the mean absolute error in the target's units. Training runs locally on CPU in a separate process.
+4. To explore nonlinear classification, import the [XOR example CSV](public/examples/tabular-xor.csv). Choose `label` as the target, `left` and `right` as inputs and `batch` as the group. Train logistic regression, then select **Dense network** and train the Dense → ReLU → Dense template. In **Results**, select the logistic run under **Compare on the same rows** to see which predictions changed.
+5. Compare runs on validation data. Once you have chosen a model, use **Evaluate held-out test** for the final score. **Try a row** accepts raw feature values. **Export pipeline ZIP** includes ordered feature names, normalization, the fitted model and `predict.py`. With NumPy installed, pass one JSON object on standard input. For the XOR example in PowerShell, run `'{"left":1,"right":0}' | python predict.py` from the unpacked directory.
+
+Imported CSV files are stored by content hash under `workspace/tables`. Each run retains its dataset revision, target, feature order and split assignments after later imports.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -118,6 +129,8 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\tabular.py` for CSV validation, group separation, training-only normalization, the ten-row majority baseline, both regressions, XOR and raw-row prediction parity with the extracted pipeline.
 
 Run `.\.venv\Scripts\python tests\event_scenarios.py` on Windows with local OCR available to check the parcel and stop-arm scenarios. The test trains a crop classifier, uses synthetic videos with known detector tracks and checks plate association, review, evidence export and held-out scores.
 

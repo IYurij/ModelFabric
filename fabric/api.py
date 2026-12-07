@@ -19,6 +19,7 @@ from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
 from .architectures import SMALL_CNN, SMALL_DETECTOR, inspect_network
 from . import video_jobs
+from . import tabular
 from .events import router as events_router
 from .store import (
     BUILTIN_ARCHITECTURES,
@@ -45,6 +46,7 @@ init()
 migrate_examples()
 app = FastAPI(title="ModelFabric", docs_url=None, redoc_url=None)
 app.include_router(events_router)
+app.include_router(tabular.router)
 ACTIVE = {"training", "validating", "exporting"}
 
 
@@ -79,18 +81,25 @@ class Goal(BaseModel):
 
 class Project(BaseModel):
     name: str = Field(min_length=1, max_length=160)
-    mode: Literal["classification", "detection"]
+    mode: Literal["classification", "detection", "tabular"]
     description: str = ""
     decision: str = ""
-    classes: list[str] = Field(min_length=1)
+    classes: list[str] = Field(default_factory=list)
     goals: list[Goal] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_project(self):
         self.name = self.name.strip()
+        if self.mode == "tabular":
+            check(
+                self.name and not self.classes and not self.goals,
+                "Name the project. Choose its target after importing a CSV.",
+            )
+            return self
         self.classes = [s.strip() for s in self.classes]
         check(
             self.name
+            and self.classes
             and all(self.classes)
             and len(set(self.classes)) == len(self.classes),
             "Enter a project name and unique, nonempty class names.",
@@ -132,10 +141,11 @@ def insert_project(con, p):
 def projects():
     with db() as con:
         return [
-            {**json.loads(r[0]), "images": r[1], "experiments": r[2]}
+            {**json.loads(r[0]), "images": r[1], "experiments": r[2], "rows": r[3]}
             for r in con.execute("""
         select p.data,(select count(*) from media m where m.project=p.id and json_extract(m.data,'$.kind')='image'),
-        (select count(*) from runs r where r.project=p.id) from projects p order by p.rowid desc""")
+        (select count(*) from runs r where r.project=p.id),coalesce(json_extract(t.data,'$.count'),0)
+        from projects p left join tabular_datasets t on t.project=p.id order by p.rowid desc""")
         ]
 
 
@@ -194,6 +204,10 @@ def edit_project(key: str, p: Project):
     with db() as con:
         con.execute("begin immediate")
         old = get(con, "projects", key)
+        check(
+            (old["mode"] == "tabular") == (p.mode == "tabular"),
+            "Create a separate project to change the data type.",
+        )
         if records(con, "media", key) or records(con, "runs", key):
             check(
                 p.mode == old["mode"]
@@ -238,6 +252,10 @@ def detail(key: str):
         p = get(con, "projects", key)
         media = records(con, "media", key)
         runs = [live_run(con, r) for r in reversed(records(con, "runs", key))]
+        if p["mode"] == "tabular":
+            return dict(
+                project=p, media=[], runs=runs, table=tabular.project_table(con, key)
+            )
         for run in runs:
             if "classes" not in run and run["best"] is not None:
                 run["classes"] = snapshot_classes(
@@ -451,6 +469,8 @@ def preview_bundle(key: str, bundle_id: str, image: UploadFile = File(...)):
 def check_architecture(key: str, definition: dict):
     with db() as con:
         project = get(con, "projects", key)
+        if project["mode"] == "tabular":
+            return tabular.inspect_table(definition, tabular.project_table(con, key))
     return inspect_network(definition, len(project["classes"]), project["mode"])
 
 
@@ -459,7 +479,11 @@ def save_architecture(key: str, definition: dict):
     with db() as con:
         con.execute("begin immediate")
         project = get(con, "projects", key)
-        info = inspect_network(definition, len(project["classes"]), project["mode"])
+        info = (
+            tabular.inspect_table(definition, tabular.project_table(con, key))
+            if project["mode"] == "tabular"
+            else inspect_network(definition, len(project["classes"]), project["mode"])
+        )
         project["custom_architecture"] = definition
         save(con, "projects", project)
         return info
@@ -555,12 +579,71 @@ def video_frames(
     return video_jobs.frame_page(key, start, count, at)
 
 
+@app.post("/api/projects/{key}/table/train")
+def train_table(key: str, config: tabular.TrainTable):
+    with db() as con:
+        con.execute("begin immediate")
+        idle(con)
+        p = get(con, "projects", key)
+        data = tabular.project_table(con, key)
+        check(
+            data and data["columns"] and data["revision"] == config.revision,
+            "Save the current columns before training.",
+        )
+        columns = data["columns"]
+        classes = data["split"]["classes"]
+        check(
+            (config.algorithm == "linear") == (columns["task"] == "regression"),
+            "Choose an algorithm for this target type.",
+        )
+        if config.algorithm in ("logistic", "dense"):
+            check(len(classes) >= 2, "The training split needs at least two classes.")
+        definition = (
+            config.definition or p.get("custom_architecture") or tabular.DENSE_TEMPLATE
+        )
+        if config.algorithm == "dense":
+            tabular.inspect_table(definition, data)
+        version = hashlib.sha256(dump([data["sha256"], columns]).encode()).hexdigest()[
+            :16
+        ]
+        run = dict(
+            id=uid(),
+            project=key,
+            status="training",
+            stage="table",
+            created=now(),
+            classes=classes,
+            config=dict(seed=42, device="cpu"),
+            history=[],
+            best=None,
+            architecture=config.algorithm,
+            version=version,
+            dataset_version=version,
+            table_revision=data["revision"],
+        )
+        folder = RUNS / run["id"]
+        folder.mkdir()
+        write_file(
+            folder / "snapshot.json",
+            dict(
+                project=p,
+                table=data,
+                algorithm=config.algorithm,
+                definition=definition if config.algorithm == "dense" else None,
+                version=version,
+            ),
+        )
+        con.execute("insert into runs values(?,?,?)", (run["id"], key, dump(run)))
+        return launch(con, run, "table")
+
+
 @app.post("/api/projects/{key}/train")
 def train(key: str, config: Training):
     with db() as con:
         con.execute("begin immediate")
         idle(con)
         p = get(con, "projects", key)
+        check(p["mode"] != "tabular", "Choose a tabular algorithm for this project.")
         media = [
             m
             for m in records(con, "media", key)

@@ -110,6 +110,7 @@ def import_media_ids(project, files, paths, coco, folder_labels):
     with db() as con:
         con.execute("begin immediate")
         p = get(con, "projects", project)
+        check(p["mode"] != "tabular", "Import a CSV in the tabular workspace.")
         by_name = {}
         for meta in records(con, "media", project):
             by_name.setdefault(meta["name"], []).append(meta)
