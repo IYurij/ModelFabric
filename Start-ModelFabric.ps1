@@ -17,7 +17,12 @@ if (-not (Test-Path -LiteralPath $pythonExe)) {
     Invoke-Checked 'python' @('-c','import sys; assert sys.version_info[:2] == (3,13), "Python 3.13 required"')
     Invoke-Checked 'python' @('-m','venv','.venv')
 }
-$variant = if ($CpuOnly -or -not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { 'cpu' } else { 'cu128' }
+$variant = 'cpu'
+if (-not $CpuOnly -and (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) {
+    $capabilities = @(nvidia-smi --query-gpu=compute_cap --format=csv,noheader)
+    # Blackwell GPUs (compute capability 10+) require the CUDA 13 build.
+    $variant = if ($capabilities -match '^\s*[1-9]\d+\.\d+\s*$') { 'cu130' } else { 'cu126' }
+}
 $dependencyHash = (Get-FileHash 'requirements.txt').Hash + $variant
 $pythonStamp = Join-Path $PSScriptRoot '.venv\fabric-dependencies.txt'
 if ((Get-Content -LiteralPath $pythonStamp -ErrorAction SilentlyContinue) -ne $dependencyHash) {

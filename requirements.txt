@@ -30,8 +30,8 @@ python-multipart==0.0.34
 setuptools==84.2.1
 starlette==1.10.0
 sympy==1.14.0
-torch==2.10.0
-torchvision==0.25.0
+torch==2.13.0
+torchvision==0.28.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.35.0

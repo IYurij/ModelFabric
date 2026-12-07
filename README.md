@@ -21,7 +21,7 @@ cd ModelFabric
 
 Open **http://127.0.0.1:8790**. Use `-Port 8791` for a different port. If the local PowerShell execution policy blocks the script, run `powershell -ExecutionPolicy Bypass -File .\Start-ModelFabric.ps1` for that process.
 
-The launcher creates a virtual environment, installs pinned dependencies and builds the interface. To train on a compatible NVIDIA GPU, launch with `.\Start-ModelFabric.ps1`. The launcher selects PyTorch with CUDA 12.8 when it finds `nvidia-smi`. Initial setup and the first pretrained-weight download need an internet connection. Use the same launch command on subsequent runs to reuse the installed dependencies and cached weights.
+The launcher creates a virtual environment, installs pinned dependencies and builds the interface. To train on a compatible NVIDIA GPU, launch with `.\Start-ModelFabric.ps1`. For NVIDIA GPUs, the launcher selects the CUDA 12.6 build (including RTX 4060 Ti) or CUDA 13.0 for Blackwell GPUs such as the RTX 50 series. For CUDA 13.0 on Windows, use NVIDIA driver 580.88 or newer. Initial setup and the first pretrained-weight download need an internet connection. Use the same launch command on subsequent runs to reuse the installed dependencies and cached weights.
 
 The bearing examples are generated locally. By default, training uses Torchvision starter weights. Those weights can have terms specific to their training datasets. [Torchvision model and weight documentation](https://docs.pytorch.org/vision/stable/models.html#general-information-on-pre-trained-weights)
 

@@ -21,6 +21,17 @@ from fabric.store import ROOT, WEIGHTS
 ARCH = "fasterrcnn_resnet50_fpn"
 
 
+def detector_photo(index):
+    if index % 3:
+        return image_upload(index)
+    # Negative examples contain an empty scene, with a different shade for each source.
+    stream = io.BytesIO()
+    shade = 110 + 3 * index
+    Image.new("RGB", (160, 96), (shade, shade, shade)).save(stream, "PNG")
+    stream.seek(0)
+    return UploadFile(stream, filename=f"{index}.png")
+
+
 def exercise(reference):
     torch.set_num_threads(4)
     os.environ["TORCH_HOME"] = str(ROOT / "empty-cache")
@@ -37,7 +48,7 @@ def exercise(reference):
     key = api.create(
         api.Project(name="Wide detector check", mode="detection", classes=classes)
     )["id"]
-    photos = [image_upload(i) for i in range(12)]
+    photos = [detector_photo(i) for i in range(12)]
     media.import_files(key, photos, [p.filename for p in photos], None, False)
     for i, item in enumerate(api.detail(key)["media"]):
         boxes = (
@@ -48,7 +59,9 @@ def exercise(reference):
                 api.Box(label=1, xyxy=(61, 32, 98, 60)),
             ]
         )
-        api.annotate(item["id"], api.Annotation(boxes=boxes, done=True))
+        api.annotate(
+            item["id"], api.Annotation(boxes=boxes, done=True, group=item["name"])
+        )
     wrong = io.BytesIO()
     torch.save(model_for("resnet18", 2).state_dict(), wrong)
     wrong.seek(0)
@@ -85,7 +98,8 @@ def exercise(reference):
 
     transfer = train(weights_sha256=source["sha256"])
     assert api.results(transfer, "val")["source_weights"] == source
-    api.action(transfer, "validate", api.Threshold(threshold=0.05))
+    # Compare every returned candidate: this check measures the coordinate transform.
+    api.action(transfer, "validate", api.Threshold(threshold=0))
     wait_for_worker(key, transfer)
     photo = api.try_image(transfer, image_upload(37))
     assert photo["classes"] == classes and photo["pred"]
@@ -94,11 +108,7 @@ def exercise(reference):
     with Image.open(image_upload(37).file) as im, torch.inference_mode():
         raw = net(prepare(im, "detection")[0].unsqueeze(0))[0]
     projected = []
-    for coords, label, score in zip(
-        raw["boxes"].tolist(), raw["labels"].tolist(), raw["scores"].tolist()
-    ):
-        if score < 0.05:
-            continue
+    for coords, label in zip(raw["boxes"].tolist(), raw["labels"].tolist()):
         # Independent inverse for this 160 x 96 fixture: scale by 4, pad 128 px vertically.
         left, top, right, bottom = coords
         rect = np.clip(
@@ -124,9 +134,16 @@ def exercise(reference):
     torch.manual_seed(42)
     initial = model_for(ARCH, 2)
     assert all(p.requires_grad for p in initial.backbone.parameters())
+    # With more tied anchors than slots, ONNX TopK keeps the lowest indices per level.
+    rpn = initial.rpn.eval()
+    limit = rpn.pre_nms_top_n()
+    levels = [limit + 2, 2]
+    indices = rpn._get_top_n_idx(torch.ones(1, sum(levels)), levels)
+    assert indices.tolist() == [[*range(limit), limit + 2, limit + 3]]
+    del rpn
     stem = initial.backbone.body.conv1.weight.detach().clone()
     del initial
-    scratch = train(epochs=4, random_init=True)
+    scratch = train(epochs=16, random_init=True)
     trained = restore_model(ARCH, 2, RUNS / scratch / "best.pt")
     assert not torch.equal(stem, trained.backbone.body.conv1.weight)
     assert not list((ROOT / "empty-cache").rglob("*.pth"))
@@ -149,7 +166,7 @@ def exercise(reference):
     with Image.open(image_upload(37).file) as wide:
         frames = [
             prepare(wide, "detection")[0],
-            prepare(Image.new("RGB", (160, 96), "gray"), "detection")[0],
+            prepare(Image.new("RGB", (160, 96), "black"), "detection")[0],
         ]
     counts = []
     with torch.inference_mode():

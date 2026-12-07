@@ -31,6 +31,7 @@ from torchvision.models.detection import (
     fasterrcnn_resnet50_fpn,
 )
 from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
+from torchvision.models.detection.rpn import RegionProposalNetwork
 from torchvision.transforms.functional import normalize, pil_to_tensor
 from .metrics import summarize
 
@@ -93,14 +94,48 @@ def imported_classifier(stream, architecture):
     return net
 
 
+class StableInferenceRPN(RegionProposalNetwork):
+    def _get_top_n_idx(self, objectness, num_anchors_per_level):
+        # ONNX TopK chooses the lower anchor index on ties. Eager torch.topk
+        # may otherwise select different regions on uniform backgrounds.
+        if self.training or torch.onnx.is_in_onnx_export():
+            return super()._get_top_n_idx(objectness, num_anchors_per_level)
+        indices = []
+        offset = 0
+        for scores in objectness.split(num_anchors_per_level, dim=1):
+            ordered = scores.argsort(dim=1, descending=True, stable=True)
+            indices.append(ordered[:, : self.pre_nms_top_n()] + offset)
+            offset += scores.shape[1]
+        return torch.cat(indices, dim=1)
+
+
+def align_detector_topk(net):
+    rpn = net.rpn
+    net.rpn = StableInferenceRPN(
+        rpn.anchor_generator,
+        rpn.head,
+        fg_iou_thresh=rpn.proposal_matcher.high_threshold,
+        bg_iou_thresh=rpn.proposal_matcher.low_threshold,
+        batch_size_per_image=rpn.fg_bg_sampler.batch_size_per_image,
+        positive_fraction=rpn.fg_bg_sampler.positive_fraction,
+        pre_nms_top_n=rpn._pre_nms_top_n,
+        post_nms_top_n=rpn._post_nms_top_n,
+        nms_thresh=rpn.nms_thresh,
+        score_thresh=rpn.score_thresh,
+    )
+    return net
+
+
 def detector(classes_with_background, *, frozen_norm):
     options = dict(min_size=640, max_size=640, box_score_thresh=0.001)
     if not frozen_norm:
-        return fasterrcnn_resnet50_fpn(
-            weights=None,
-            weights_backbone=None,
-            num_classes=classes_with_background,
-            **options,
+        return align_detector_topk(
+            fasterrcnn_resnet50_fpn(
+                weights=None,
+                weights_backbone=None,
+                num_classes=classes_with_background,
+                **options,
+            )
         )
     # COCO and historical ModelFabric checkpoints use FrozenBatchNorm with eps=0.
     from torchvision.models.detection import FasterRCNN
@@ -111,7 +146,7 @@ def detector(classes_with_background, *, frozen_norm):
     for layer in backbone.modules():
         if isinstance(layer, FrozenBatchNorm2d):
             layer.eps = 0.0
-    return FasterRCNN(backbone, classes_with_background, **options)
+    return align_detector_topk(FasterRCNN(backbone, classes_with_background, **options))
 
 
 def detector_from_weights(stream, expected_classes=None):
@@ -161,12 +196,14 @@ def model_for(architecture, count, pretrained=False, imported=None, definition=N
     if imported is not None:
         net = detector_from_weights(imported)
     elif pretrained:
-        net = fasterrcnn_resnet50_fpn(
-            weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
-            weights_backbone=None,
-            min_size=640,
-            max_size=640,
-            box_score_thresh=0.001,
+        net = align_detector_topk(
+            fasterrcnn_resnet50_fpn(
+                weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
+                weights_backbone=None,
+                min_size=640,
+                max_size=640,
+                box_score_thresh=0.001,
+            )
         )
     else:
         return detector(count + 1, frozen_norm=False)
