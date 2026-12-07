@@ -42,6 +42,7 @@ import { Capture, Annotator } from "./workspace";
 import { Training, Evaluation } from "./runs";
 import { Events } from "./events";
 import { Tabular } from "./tabular";
+import { WeightExamples } from "./weight-program";
 import "./style.css";
 
 const steps = [
@@ -315,6 +316,7 @@ function App() {
                   </div>
                 </div>
               </div>
+              <WeightExamples busy={busy} act={act} open={id=>navigate(id,2)} />
               <div className="stats">
                 {[
                   [FolderOpen, "Projects", projects.length],

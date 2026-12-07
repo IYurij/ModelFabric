@@ -115,20 +115,22 @@ The CSV workflow in steps [54](#step-54)–[60](#step-60) can begin after [step 
 
 Start with models whose expected behavior can be checked by hand. Weight-space programming (WSP) constructs or edits weights programmatically. For interpretable WSP (iWSP), connect a named feature to a computation and test how it affects an individual prediction. [Weight-space programming](https://arxiv.org/abs/2611.25476) · [Interpretable weight-space programming](https://arxiv.org/abs/2611.18114)
 
-- [ ] **62. Set one layer's weights by hand.** Enter a weight of 2 and a bias of 3. Verify predictions for new inputs and confirm that the run used zero optimizer steps. <a name="step-62"></a>
-- [ ] **63. Import a declarative weight specification for several layers.** Solve all four XOR cases without training. Change one tensor to an incompatible shape and check that the error names its layer. <a name="step-63"></a>
-- [ ] **64. Save a programmed model as a WSP experiment.** Compare it with a trained network, reopen it and verify its ONNX export. Show how its weights were obtained. <a name="step-64"></a>
-- [ ] **65. Program an image classifier with directional filters.** Verify its responses on horizontal and vertical stripes. Use a separate set of rotated and noisy images to find where the rule breaks down. <a name="step-65"></a>
-- [ ] **66. Inspect a named feature on one example.** For a stripe image, display both directional filter responses alongside the predicted class. <a name="step-66"></a>
-- [ ] **67. Disable one feature for a single prediction.** Show the original and modified outputs together. Reopen the saved model and reproduce the original output. <a name="step-67"></a>
-- [ ] **68. Validate structured proposals before connecting an agent.** Use a fixed proposal to build a model. Reject an unknown operation, an invalid shape or a parameter count above the limit before execution. <a name="step-68"></a>
-- [ ] **69. Connect a local LLM for one proposal.** Let the user inspect and accept the proposed features and weights, then run a prediction using the supported operations. <a name="step-69"></a>
-- [ ] **70. Give the agent one revision using validation errors.** Keep both versions. Show which weights changed and which validation errors appeared or disappeared. Keep test labels out of the agent's inputs. <a name="step-70"></a>
-- [ ] **71. Add a bounded revision loop.** With a three-candidate budget, record at most three candidates. Disconnect the LLM and reproduce the selected model's predictions. <a name="step-71"></a>
-- [ ] **72. Compare classical ML, a trained network and WSP/iWSP on real data.** Use the same split and report each method's budget, quality, time and example errors. For iWSP, check a claimed explanation by disabling its named feature. <a name="step-72"></a>
-- [ ] **73. Fine-tune from WSP initialization.** Compare programmed and random starting weights with the same architecture, data and training budget. Record the outcome even when neither shows a measurable advantage. <a name="step-73"></a>
+- [x] **62. Set one layer's weights by hand.** Enter a weight of 2 and a bias of 3. Verify predictions for new inputs and confirm that the run used zero optimizer steps. <a name="step-62"></a>
+- [x] **63. Import a declarative weight specification for several layers.** Solve all four XOR cases without training. Change one tensor to an incompatible shape and check that the error names its layer. <a name="step-63"></a>
+- [x] **64. Save a programmed model as a WSP experiment.** Compare it with a trained network, reopen it and verify its ONNX export. Show how its weights were obtained. <a name="step-64"></a>
+- [x] **65. Program an image classifier with directional filters.** Verify its responses on horizontal and vertical stripes. Use a separate set of rotated and noisy images to find where the rule breaks down. <a name="step-65"></a>
+- [x] **66. Inspect a named feature on one example.** For a stripe image, display both directional filter responses alongside the predicted class. <a name="step-66"></a>
+- [x] **67. Disable one feature for a single prediction.** Show the original and modified outputs together. Reopen the saved model and reproduce the original output. <a name="step-67"></a>
+- [x] **68. Validate structured proposals before connecting an agent.** Use a fixed proposal to build a model. Reject an unknown operation, an invalid shape or a parameter count above the limit before execution. <a name="step-68"></a>
+- [x] **69. Connect a local LLM for one proposal.** Let the user inspect and accept the proposed features and weights, then run a prediction using the supported operations. <a name="step-69"></a>
+- [x] **70. Give the agent one revision using validation errors.** Keep both versions. Show which weights changed and which validation errors appeared or disappeared. Keep test labels out of the agent's inputs. <a name="step-70"></a>
+- [x] **71. Add a bounded revision loop.** With a three-candidate budget, record at most three candidates. Disconnect the LLM and reproduce the selected model's predictions. <a name="step-71"></a>
+- [x] **72. Compare classical ML, a trained network and WSP/iWSP on real data.** Use the same split and report each method's budget, quality, time and example errors. For iWSP, check a claimed explanation by disabling its named feature. <a name="step-72"></a>
+- [x] **73. Fine-tune from WSP initialization.** Compare programmed and random starting weights with the same architecture, data and training budget. Record the outcome even when neither shows a measurable advantage. <a name="step-73"></a>
 
 ## Verification
+
+The [weight programming examples](README.md#program-weights-with-wsp-and-iwsp) exercise steps 62–73. Local Windows checks cover ONNX replay, named-feature interventions, real Ollama proposals and the matched Iris experiments. A fresh Windows runner check for this section is pending.
 
 Use the check beside each task to decide when it is complete. Repeat the clean Windows acceptance run for external weights at [step 06](#step-06), custom architectures at [step 22](#step-22), tabular models at steps [59](#step-59)–[61](#step-61) and agent-generated models at steps [71](#step-71)–[72](#step-72). Include the existing classification and detection checks in each of those runs. Select candidates using validation data and reserve the held-out test set for the final comparison.
 

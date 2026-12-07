@@ -24,7 +24,7 @@ export type Project = {
   experiments?: number;
 };
 export type Box = { label: number; xyxy: number[] };
-export type TableProject = Omit<Project,"mode"> & {mode:"tabular"};
+export type TableProject = Omit<Project,"mode"> & {mode:"tabular";weight_example?:string};
 export type StudioProject = Project | TableProject;
 export type Media = {
   id: string;
@@ -64,7 +64,7 @@ export type Run = {
   config: { epochs: number; device: string; seed: number; parent_run?: string; bundle_id?: string; layers?: string; random_init?: boolean };
   parity?: { frames: number };
 };
-export type TableRun = Pick<Run,"id"|"status"|"created"|"version"|"error"|"stage"> & {architecture:string;table_revision:number};
+export type TableRun = Pick<Run,"id"|"status"|"created"|"version"|"error"|"stage"> & {architecture:string;table_revision:number;optimizer_steps?:number;elapsed_seconds?:number};
 export type TableDetail = {project:TableProject;table:import("./tabular").Dataset|null;runs:TableRun[]};
 export type Detail = {
   small_detector: Definition | null;

@@ -116,6 +116,26 @@ Open **Events** in a project and choose **New scenario**. Start with **Parcel te
 
 Imported CSV files are stored by content hash under `workspace/tables`. Each run retains its dataset revision, target, feature order and split assignments after later imports.
 
+## Program weights with WSP and iWSP
+
+From **Workspace**, expand **Weight programming examples** and open **One weight and a bias**. Choose **Save programmed model**, enter `5` in **Try a row**, and check that the prediction is `13`. The saved model computes `2x + 3` with zero optimizer steps. For your own CSV, select **Program weights (WSP / iWSP)** under **Training → Algorithm**.
+
+| Example | What to try |
+| --- | --- |
+| XOR with two layers | Inspect or import the JSON program. Two signed differences, a ReLU and two output scores distinguish equal from unequal inputs. Try all four binary pairs. |
+| Directional stripe filters | Save the model and select **Inspect row**. Compare the mean absolute horizontal and vertical edge responses. Disable one response and inspect both score vectors. Ties select the first class. **Evaluate held-out test** includes rotated, noisy images labeled by their original orientation. **Try a stripe image** accepts a local photo. |
+| Iris species comparison | Save the supplied petal-length rule. Train logistic regression and the dense network on the same project. Open **Compare all methods on this split** for absolute scores, optimizer steps, time and example errors. Inspect a row and disable **Petal length in cm** to test the rule's dependence on that feature. |
+
+Weight programs operate on raw features in their displayed order. A `Dense` layer holds a weight matrix with one row per input, a bias per output and optional unique output names. A `ReLU` layer replaces negative values with zero. The editor accepts up to 12 layers and 4,096 scalar parameters. A shape error identifies the layer to correct. **Export pipeline ZIP** includes the original program, weight provenance, fitted weights, NumPy predictor and ONNX graph checked against reference scores in ONNX Runtime. The included `ONNX.txt` describes the input and output tensors.
+
+**Local model proposals** connects to an installed Ollama model on `127.0.0.1:11434`. Choose **Find local models**, start a session with a budget of one to three requests, then request a proposal. Inspect its layers and validation score before accepting it. A revision receives the preceding valid program and up to eight validation errors. The session retains failed requests, weight changes and corrected or newly incorrect rows. Select a candidate on validation, accept it, and reopen its experiment for offline inference. The held-out labels stay outside the prompt.
+
+**Compare starting weights** in the saved WSP result launches either programmed or random initialization. Return to the same source experiment to run the other arm with the same epoch count. Both use raw inputs, identical layer shapes, Adam with learning rate 0.03 and the same minibatch order. The original experiment keeps its weights.
+
+In a local CPU check on Iris, logistic regression, the dense network and the programmed rule each classified 23/23 validation and 22/22 held-out rows correctly. The two learned models used 160 optimizer steps each and the rule used zero. After 20 matched fine-tuning steps, the programmed initialization reached 21/23 validation and 22/22 test, and the random initialization reached 11/23 and 5/22. These counts describe one split and seed. The bundled CSV adds English column headers to Fisher's `iris.data`; the four measurements are in centimetres. [Iris dataset, R. A. Fisher (1936), UCI](https://doi.org/10.24432/C56C76) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+On that same Iris split, three proposals from local `inkling-2-mini:latest` scored 8/23, 11/23 and 11/23 on validation. The second proposal corrected 11 rows and introduced 8 new mistakes. Selected on validation, it classified 5/22 held-out rows correctly. Generating and checking all three candidates took about 26 seconds on the test machine. To run this comparison with your installed model, use `.\.venv\Scripts\python tests\wsp_ollama.py <installed-local-model> iris`.
+
 ## Storage and metrics
 
 **Train first model** starts a five-pass experiment with automatic device selection and shuffle seed 42. Open **Training settings** to change these values. If the dataset is incomplete, follow the action beside its readiness message.
@@ -129,6 +149,8 @@ Inference time is the mean for one image after three warm-up calls, excluding di
 Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. Detection uses 1×3×640×640 RGB with black letterbox padding. See model.json in the bundle for the full contract, class indexing and the inverse coordinate transform.
 
 ## Acceptance check
+
+Run `.\.venv\Scripts\python tests\weight_programs.py` for manual weights, XOR, ONNX parity, stripe interventions, proposal revisions and the five Iris runs. It prints timings, validation and held-out counts and example error rows. Run `.\.venv\Scripts\python tests\wsp_ollama.py <installed-local-model>` for three real Ollama proposals and offline replay. With the UI built, Chrome and Python Playwright installed, `python tests\weight_browser.py` checks the interactive workflow in disposable storage.
 
 Run `.\.venv\Scripts\python tests\tabular.py` for CSV validation, group separation, training-only normalization, the ten-row majority baseline, both regressions, XOR and raw-row prediction parity with the extracted pipeline.
 

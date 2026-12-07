@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import math
+import time
 import zipfile
 from collections import defaultdict
 from pathlib import Path
@@ -13,7 +14,7 @@ from typing import Literal
 import numpy as np
 from fastapi import APIRouter, File, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .architectures import inspect_network, build_layers
 from .media import check
@@ -47,8 +48,13 @@ class Setup(BaseModel):
 
 class TrainTable(BaseModel):
     revision: int
-    algorithm: Literal["majority", "logistic", "linear", "dense"]
+    algorithm: Literal[
+        "majority", "logistic", "linear", "dense", "wsp", "wsp_tuned", "random_tuned"
+    ]
     definition: dict | None = None
+    candidate: str | None = None
+    source_run: str | None = None
+    epochs: int = Field(default=20, ge=1, le=500)
 
 
 def project_table(con, project):
@@ -119,6 +125,18 @@ def csv_path(digest):
     return ROOT / "tables" / (digest + ".csv")
 
 
+def store_csv(raw, digest):
+    path = csv_path(digest)
+    path.parent.mkdir(exist_ok=True)
+    if not path.exists():
+        temp = path.with_name(uid() + ".tmp")
+        try:
+            temp.write_bytes(raw)
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
 @router.post("/projects/{project}/table/preview")
 def preview_csv(project: str, file: UploadFile = File(...)):
     with db() as con:
@@ -139,15 +157,7 @@ def import_csv(project: str, revision: int, file: UploadFile = File(...)):
         )
         if old and old["sha256"] == data["sha256"]:
             return old
-        path = csv_path(data["sha256"])
-        path.parent.mkdir(exist_ok=True)
-        if not path.exists():
-            temp = path.with_name(uid() + ".tmp")
-            try:
-                temp.write_bytes(raw)
-                temp.replace(path)
-            finally:
-                temp.unlink(missing_ok=True)
+        store_csv(raw, data["sha256"])
         data.update(revision=revision + 1, columns=None, split=None)
         con.execute(
             "insert or replace into tabular_datasets values(?,?)", (project, dump(data))
@@ -285,6 +295,7 @@ def inspect_table(definition, data):
 
 
 def fit_table(key):
+    started = time.perf_counter()
     folder = RUNS / key
     snap = read_file(folder / "snapshot.json")
     data = snap["table"]
@@ -312,7 +323,23 @@ def fit_table(key):
         np.isfinite(z).all(),
         "The normalized values exceed the supported numeric range.",
     )
-    if algorithm == "linear":
+    steps = 0
+    if algorithm in ("wsp", "wsp_tuned", "random_tuned"):
+        from .programs import fit_program, verify_onnx
+
+        if classes:
+            from collections import Counter
+
+            counts = Counter(y[i] for i in train)
+            model["majority"] = max(classes, key=counts.get)
+        steps = fit_program(
+            model, snap["definition"], x, y, train, algorithm, folder, snap["epochs"]
+        )
+        model["origin"] = snap["origin"]
+        if snap.get("encoder"):
+            model["encoder"] = snap["encoder"]
+        (folder / "model.onnx").write_bytes(verify_onnx(model, x[parts["val"]][:128]))
+    elif algorithm == "linear":
         design = np.column_stack([z, np.ones(len(z))])
         coef = np.linalg.lstsq(design, np.array(y)[train], rcond=None)[0]
         model["layers"] = [
@@ -348,6 +375,7 @@ def fit_table(key):
                     )
                     loss.backward()
                     opt.step()
+                    steps += 1
             for layer in net:
                 if isinstance(layer, nn.Linear):
                     model["layers"].append(
@@ -362,7 +390,13 @@ def fit_table(key):
     if (folder / "stop").exists():
         raise InterruptedError()
     write_file(folder / "table-model.json", model)
-    update_run(key, status="ready", device="CPU")
+    update_run(
+        key,
+        status="ready",
+        device="CPU",
+        optimizer_steps=steps,
+        elapsed_seconds=time.perf_counter() - started,
+    )
 
 
 def loaded(key):
@@ -435,8 +469,54 @@ def results(key: str, part: Literal["val", "test"] = "val", compare: str = ""):
         unit=model["unit"],
         task=model["task"],
         filename=data["filename"],
+        origin=model.get("origin"),
+        encoder=model.get("encoder"),
+        program=snap.get("definition") if "origin" in model else None,
+        epochs=snap.get("epochs")
+        if model["algorithm"] in ("wsp_tuned", "random_tuned")
+        else None,
         part=part,
     )
+
+
+@router.get("/table-runs/{key}/benchmark")
+def benchmark(key: str, part: Literal["val", "test"] = "val"):
+    _, snap = loaded(key)
+    data = snap["table"]
+    x, y, lines, _ = matrix(data, Columns(**data["columns"]))
+    ids = snap["parts"][part]
+    truth = [y[i] for i in ids]
+    with db() as con:
+        runs = con.execute(
+            "select data from runs where project=? and json_extract(data,'$.version')=? and json_extract(data,'$.status')='ready' and json_extract(data,'$.stage')='table' order by rowid",
+            (snap["project"]["id"], snap["version"]),
+        ).fetchall()
+    entries = []
+    for record in runs:
+        run = json.loads(record[0])
+        model, saved = loaded(run["id"])
+        if saved["parts"] != snap["parts"]:
+            continue
+        predictions = predict_batch(model, x[ids])
+        errors = [
+            dict(line=lines[i], actual=t, prediction=p)
+            for i, t, p in zip(ids, truth, predictions)
+            if t != p
+        ]
+        if model["task"] == "regression":
+            errors.sort(key=lambda e: abs(e["actual"] - e["prediction"]), reverse=True)
+        entries.append(
+            dict(
+                id=run["id"],
+                algorithm=model["algorithm"],
+                metrics=scores(model, truth, predictions),
+                steps=run.get("optimizer_steps"),
+                seconds=run.get("elapsed_seconds"),
+                origin=model.get("origin"),
+                errors=errors[:3],
+            )
+        )
+    return dict(rows=len(ids), entries=entries)
 
 
 @router.get("/table-runs/{key}/export")
@@ -444,6 +524,19 @@ def export_table(key: str):
     model, snap = loaded(key)
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as z:
+        if "origin" in model:
+            z.write(RUNS / key / "model.onnx", "model.onnx")
+            z.writestr("program.json", dump(snap["definition"]))
+            z.writestr("origin.json", dump(model["origin"]))
+            z.writestr(
+                "ONNX.txt",
+                (
+                    "Input: float64 grayscale [batch,1,32,32] in [0,1]. Resize to 32x32 using PIL bilinear."
+                    if model.get("encoder")
+                    else "Input: float64 [batch,features], raw numbers in model.json feature order."
+                )
+                + " Output: raw scores in class order (first maximum wins), or one regression value.",
+            )
         z.writestr("model.json", dump(model))
         z.write(Path(__file__).with_name("table_predict.py"), "predict.py")
         z.writestr(

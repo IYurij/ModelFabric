@@ -20,6 +20,7 @@ from .legacy import migrate_examples, translate_snapshot
 from .architectures import SMALL_CNN, SMALL_DETECTOR, inspect_network
 from . import video_jobs
 from . import tabular
+from . import wsp
 from .events import router as events_router
 from .store import (
     BUILTIN_ARCHITECTURES,
@@ -47,6 +48,7 @@ migrate_examples()
 app = FastAPI(title="ModelFabric", docs_url=None, redoc_url=None)
 app.include_router(events_router)
 app.include_router(tabular.router)
+app.include_router(wsp.router)
 ACTIVE = {"training", "validating", "exporting"}
 
 
@@ -183,6 +185,48 @@ def example(mode: Literal["classification", "detection"] = "classification"):
         )
         sample_data(con, p["id"], mode)
         return p
+
+
+@app.post("/api/wsp/examples/{kind}")
+def program_example(kind: Literal["affine", "xor", "stripes", "iris"]):
+    examples = Path(__file__).resolve().parents[1] / "public" / "examples"
+    columns = tabular.Columns
+    if kind == "stripes":
+        raw = wsp.stripes.csv_bytes()
+        name, cols = (
+            "Directional stripe filters",
+            columns(features=wsp.programs.STRIPE_INPUTS, target="orientation"),
+        )
+    elif kind == "iris":
+        raw = (examples / "iris.csv").read_bytes()
+        name, cols = (
+            "Iris species",
+            columns(features=["petal_length", "petal_width"], target="species"),
+        )
+    elif kind == "xor":
+        raw = (examples / "tabular-xor.csv").read_bytes()
+        name, cols = (
+            "Program XOR",
+            columns(features=["left", "right"], target="label", group="batch"),
+        )
+    else:
+        raw = ("x,y\n" + "".join(f"{i},{2 * i + 3}\n" for i in range(-8, 9))).encode()
+        name, cols = (
+            "One weight and a bias",
+            columns(features=["x"], target="y", task="regression"),
+        )
+    data = tabular.describe(raw, kind + ".csv")
+    tabular.store_csv(raw, data["sha256"])
+    *_, split = tabular.prepare(data, cols)
+    data.update(revision=1, columns=cols.model_dump(), split=split)
+    project = Project(name=name, mode="tabular").model_dump()
+    project["weight_example"] = kind
+    if kind == "stripes":
+        project["stripe_source"] = data["sha256"]
+    with db() as con:
+        p = insert_project(con, project)
+        con.execute("insert into tabular_datasets values(?,?)", (p["id"], dump(data)))
+    return p
 
 
 @app.get("/api/preview.png")
@@ -592,8 +636,10 @@ def train_table(key: str, config: tabular.TrainTable):
         )
         columns = data["columns"]
         classes = data["split"]["classes"]
+        programmed = config.algorithm in ("wsp", "wsp_tuned", "random_tuned")
         check(
-            (config.algorithm == "linear") == (columns["task"] == "regression"),
+            programmed
+            or (config.algorithm == "linear") == (columns["task"] == "regression"),
             "Choose an algorithm for this target type.",
         )
         if config.algorithm in ("logistic", "dense"):
@@ -603,6 +649,9 @@ def train_table(key: str, config: tabular.TrainTable):
         )
         if config.algorithm == "dense":
             tabular.inspect_table(definition, data)
+        origin = None
+        if programmed:
+            definition, origin = wsp.resolve(con, key, data, config)
         version = hashlib.sha256(dump([data["sha256"], columns]).encode()).hexdigest()[
             :16
         ]
@@ -629,7 +678,15 @@ def train_table(key: str, config: tabular.TrainTable):
                 project=p,
                 table=data,
                 algorithm=config.algorithm,
-                definition=definition if config.algorithm == "dense" else None,
+                definition=definition
+                if programmed or config.algorithm == "dense"
+                else None,
+                origin=origin,
+                epochs=config.epochs,
+                encoder="stripes-v1"
+                if p.get("stripe_source") == data["sha256"]
+                and columns["features"] == wsp.programs.STRIPE_INPUTS
+                else None,
                 version=version,
             ),
         )

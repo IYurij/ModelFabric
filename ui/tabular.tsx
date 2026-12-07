@@ -1,8 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { Upload, Play, Download } from "lucide-react";
-import { Act, Definition, StageProps as VisionProps, TableDetail, TableRun, api, date, status } from "./types";
+import {
+  Act,
+  Definition,
+  StageProps as VisionProps,
+  TableDetail,
+  TableRun,
+  api,
+  date,
+  status,
+} from "./types";
 import { ArchitectureEditor, useInspection } from "./architecture-editor";
-type StageProps = Omit<VisionProps,"d"> & {d:TableDetail};
+import { ProgramEditor, InspectRow, TuneProgram } from "./weight-program";
+type StageProps = Omit<VisionProps, "d"> & { d: TableDetail };
 
 type Columns = {
   target: string;
@@ -31,6 +41,20 @@ export type Dataset = Preview & {
   };
 };
 type Score = {
+  encoder?: string;
+  origin?: {
+    method: string;
+    parameters: number;
+    model?: string;
+    candidate?: number;
+    budget?: number;
+    proposal_seconds?: number;
+    requests_used?: number;
+    session_seconds?: number;
+    source_run?: string;
+  };
+  program?: unknown;
+  epochs?: number;
   filename: string;
   target: string;
   task: Columns["task"];
@@ -51,6 +75,9 @@ const algorithms: Record<string, string> = {
   logistic: "Logistic regression",
   linear: "Linear regression",
   dense: "Dense network",
+  wsp: "Program weights (WSP / iWSP)",
+  wsp_tuned: "Fine-tuned programmed weights",
+  random_tuned: "Random initialization",
 };
 const template: Definition = {
   version: 1,
@@ -359,7 +386,9 @@ function TrainPage({ d, go, busy, act }: StageProps) {
     cols = data?.columns,
     split = data?.split,
     reg = cols?.task === "regression";
-  const [algorithm, choose] = useState(reg ? "linear" : "logistic"),
+  const [algorithm, choose] = useState(
+      d.project.weight_example ? "wsp" : reg ? "linear" : "logistic",
+    ),
     [draft, edit] = useState<Definition>(
       d.project.custom_architecture ?? template,
     );
@@ -442,7 +471,10 @@ function TrainPage({ d, go, busy, act }: StageProps) {
             value={algorithm}
             onChange={(e) => choose(e.target.value)}
           >
-            {(reg ? ["linear"] : ["majority", "logistic", "dense"]).map((a) => (
+            {(reg
+              ? ["linear", "wsp"]
+              : ["majority", "logistic", "dense", "wsp"]
+            ).map((a) => (
               <option key={a} value={a}>
                 {algorithms[a]}
               </option>
@@ -468,6 +500,13 @@ function TrainPage({ d, go, busy, act }: StageProps) {
           <button className="soft" onClick={() => go(3, running.id)}>
             Open running experiment
           </button>
+        ) : algorithm === "wsp" ? (
+          <ProgramEditor
+            key={data.revision}
+            project={d.project.id}
+            {...{ data, act, busy }}
+            open={(id) => go(3, id)}
+          />
         ) : (
           <div>
             <button
@@ -569,16 +608,132 @@ function RowForm({
     </form>
   );
 }
+type Benchmark = {
+  rows: number;
+  entries: {
+    id: string;
+    algorithm: string;
+    metrics: Score["metrics"];
+    steps: number | null;
+    seconds: number | null;
+    origin: Score["origin"];
+    errors: {
+      line: number;
+      actual: string | number;
+      prediction: string | number;
+    }[];
+  }[];
+};
+
+function ComparisonTable({ run, part }: { run: string; part: string }) {
+  const [opened, open] = useState(false),
+    [report, set] = useState<Benchmark | null>(null),
+    [error, fail] = useState("");
+  useEffect(() => {
+    if (!opened) return;
+    let live = true;
+    api<Benchmark>("table-runs/" + run + "/benchmark?part=" + part)
+      .then((r) => {
+        if (live) set(r);
+      })
+      .catch((e) => {
+        if (live) fail(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [run, part, opened]);
+  return (
+    <details onToggle={(e) => open(e.currentTarget.open)}>
+      <summary>Compare all methods on this split</summary>
+      {error && <p role="alert">{error}</p>}
+      {report && (
+        <>
+          <p>
+            {report.rows} {part === "val" ? "validation" : "held-out test"}{" "}
+            rows. Times cover the local build and any export verification.
+            Proposal generation is timed separately.
+          </p>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    "Experiment",
+                    "Quality",
+                    "Optimizer steps",
+                    "Seconds",
+                    "Proposal",
+                    "Example errors (actual → predicted)",
+                  ].map((s) => (
+                    <th key={s}>{s}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {report.entries.map((e) => (
+                  <tr key={e.id}>
+                    <th>
+                      {algorithms[e.algorithm]} · {e.id.slice(0, 6)}
+                    </th>
+                    <td>
+                      {e.metrics.correct === undefined
+                        ? "MAE " + number(e.metrics.mae!)
+                        : e.metrics.correct + " / " + report.rows}
+                    </td>
+                    <td>{e.steps ?? "Unrecorded"}</td>
+                    <td>{e.seconds?.toFixed(3) ?? "Unrecorded"}</td>
+                    <td>
+                      {e.origin?.candidate
+                        ? (e.origin.requests_used ?? e.origin.candidate) +
+                          " requests of " +
+                          e.origin.budget +
+                          " · " +
+                          (e.origin.session_seconds ??
+                            e.origin.proposal_seconds) +
+                          " s"
+                        : "—"}
+                    </td>
+                    <td>
+                      {e.errors
+                        .map(
+                          (r) =>
+                            "Row " +
+                            r.line +
+                            " · " +
+                            r.actual +
+                            " → " +
+                            r.prediction,
+                        )
+                        .join(", ") || "None"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </details>
+  );
+}
+
 function ScoredRun({
   run,
   otherRuns,
   act,
   busy,
+  project,
+  currentRevision,
+  open,
 }: {
   run: TableRun;
   otherRuns: TableRun[];
   act: Act;
   busy: boolean;
+  project: string;
+  currentRevision?: number;
+  open: (id: string) => void;
 }) {
   const [part, select] = useState("val"),
     [other, compare] = useState(""),
@@ -586,9 +741,14 @@ function ScoredRun({
     [page, jump] = useState(0);
   const [answer, set] = useState<Score | null>(null),
     [error, fail] = useState("");
+  const [inspected, inspect] = useState<{
+    line: number;
+    row: Record<string, number>;
+  } | null>(null);
   useEffect(() => {
     let live = true;
     set(null);
+    inspect(null);
     fail("");
     jump(0);
     api<Score>(
@@ -604,6 +764,7 @@ function ScoredRun({
       live = false;
     };
   }, [run.id, part, other]);
+  const comparisonRun = otherRuns.find((r) => r.id === other);
   const rows =
     answer?.rows.filter((r) => !other || !changed || r.predicted !== r.other) ??
     [];
@@ -682,6 +843,54 @@ function ScoredRun({
                   " " +
                   answer.unit}
             </h3>
+            {run.optimizer_steps !== undefined && (
+              <p>
+                {run.optimizer_steps} optimizer steps ·{" "}
+                {run.elapsed_seconds?.toFixed(3)} s to build
+                {answer.origin ? " and verify" : ""}
+                {answer.epochs ? " · " + answer.epochs + " epochs" : ""}
+              </p>
+            )}
+            {answer.origin && (
+              <>
+                <p>
+                  {answer.origin.method} · {answer.origin.parameters} parameters
+                  {answer.origin.model &&
+                    " · " +
+                      answer.origin.model +
+                      " · candidate " +
+                      answer.origin.candidate +
+                      " of " +
+                      answer.origin.budget +
+                      " · " +
+                      answer.origin.proposal_seconds +
+                      " s to propose"}
+                  . ONNX Runtime verification passed.
+                </p>
+                <details>
+                  <summary>
+                    {answer.epochs
+                      ? "Starting program and initialization"
+                      : "Saved weight program and origin"}
+                  </summary>
+                  <pre>
+                    {JSON.stringify(
+                      { origin: answer.origin, program: answer.program },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
+                {run.architecture === "wsp" &&
+                  run.table_revision === currentRevision && (
+                    <TuneProgram
+                      {...{ act, busy, project, open }}
+                      id={run.id}
+                      revision={run.table_revision}
+                    />
+                  )}
+              </>
+            )}
             {answer.task === "classification" && (
               <p>
                 Majority-class baseline · {answer.metrics.baseline} of{" "}
@@ -700,8 +909,15 @@ function ScoredRun({
                     " of " +
                     answer.rows.length +
                     " correct"}
+                {comparisonRun?.optimizer_steps !== undefined &&
+                  " · " +
+                    comparisonRun.optimizer_steps +
+                    " optimizer steps · " +
+                    comparisonRun.elapsed_seconds?.toFixed(3) +
+                    " s"}
               </p>
             )}
+            <ComparisonTable key={part} run={run.id} part={part} />
             {other && (
               <label className="check">
                 <input
@@ -734,7 +950,28 @@ function ScoredRun({
                 <tbody>
                   {rows.slice(page * 25, page * 25 + 25).map((r) => (
                     <tr key={r.line}>
-                      <th>{r.line}</th>
+                      <th>
+                        {answer.origin ? (
+                          <button
+                            className="soft"
+                            onClick={() =>
+                              inspect({
+                                line: r.line,
+                                row: Object.fromEntries(
+                                  answer.features.map((h, i) => [
+                                    h,
+                                    r.values[i],
+                                  ]),
+                                ),
+                              })
+                            }
+                          >
+                            Inspect row {r.line}
+                          </button>
+                        ) : (
+                          r.line
+                        )}
+                      </th>
                       {r.values.map((v, i) => (
                         <td key={i}>{number(v)}</td>
                       ))}
@@ -774,6 +1011,14 @@ function ScoredRun({
           </>
         )}
       </section>
+      {answer && inspected && (
+        <InspectRow
+          key={inspected.line}
+          id={run.id}
+          {...inspected}
+          stripes={!!answer.encoder}
+        />
+      )}
       {answer && <RowForm id={run.id} result={answer} act={act} busy={busy} />}
     </>
   );
@@ -834,6 +1079,9 @@ function ResultsPage({ d, go, runId, act, busy }: StageProps) {
           key={run.id}
           run={run}
           otherRuns={d.runs}
+          project={d.project.id}
+          currentRevision={d.table?.revision}
+          open={(id) => go(3, id)}
           act={act}
           busy={busy}
         />
