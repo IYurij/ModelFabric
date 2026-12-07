@@ -4,7 +4,7 @@ export type Block =
   | {type: "MaxPool"; size: number}
   | {type: "ReLU" | "Flatten"}
   | {type: "Dense"; units: number | "classes"};
-export type Definition = { version: 1; blocks: Block[] };
+export type Definition = { version: 1; blocks: Block[]; anchor_sizes?: number[]; roi_size?: number; head_features?: number };
 export type WeightSource = { filename: string; sha256: string; architecture?: string };
 export type ModelBundle = { id: string; filename: string; architecture: string; classes: string[] };
 export type Goal = { metric: string; label: number | null; target: number };
@@ -61,6 +61,7 @@ export type Run = {
   parity?: { frames: number };
 };
 export type Detail = {
+  small_detector: Definition | null;
   small_cnn: Definition | null;
   bundles: ModelBundle[];
   imported_weights: WeightSource[];
@@ -127,6 +128,8 @@ export const modes = {
 };
 export const architectureNames: Record<string, string> = {
   custom_cnn: "Custom CNN",
+  custom_detector: "Custom Faster R-CNN",
+  fasterrcnn_mobilenet_v3_large_fpn: "Faster R-CNN MobileNetV3 Large FPN",
   resnet18: "ResNet-18",
   mobilenet_v3_small: "MobileNetV3 Small",
   fasterrcnn_resnet50_fpn: "Faster R-CNN ResNet-50 FPN",

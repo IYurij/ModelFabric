@@ -4,15 +4,31 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from .store import CLASSIFIER_PREPROCESSING, CLASSIFIERS, WEIGHTS, db, dump, get, uid
-from .weights import check_classification
+from .store import (
+    CLASSIFIER_PREPROCESSING,
+    CLASSIFIERS,
+    CUSTOM_ARCHITECTURES,
+    DETECTOR_PREPROCESSING,
+    DETECTORS,
+    WEIGHTS,
+    db,
+    dump,
+    get,
+    uid,
+)
 from .architectures import inspect_network
 
 
 def import_bundle(project_id, upload):
     from .learning import restore_model
 
-    check_classification(project_id)
+    with db() as con:
+        mode = get(con, "projects", project_id)["mode"]
+    detector = mode == "detection"
+    supported = (
+        (*DETECTORS, "custom_detector") if detector else (*CLASSIFIERS, "custom_cnn")
+    )
+    size = 640 if detector else 224
     folder = WEIGHTS / project_id
     folder.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder) as temp:
@@ -33,39 +49,57 @@ def import_bundle(project_id, upload):
                 classes = json.loads(archive.read("classes.json"))
                 if (
                     not isinstance(manifest, dict)
-                    or manifest.get("mode") != "classification"
-                    or manifest.get("architecture") not in (*CLASSIFIERS, "custom_cnn")
+                    or manifest.get("mode") != mode
+                    or manifest.get("architecture") not in supported
                 ):
                     raise ValueError(
-                        "Choose a ModelFabric ZIP for a supported classifier."
+                        f"Choose a ModelFabric ZIP for a supported {mode} architecture."
                     )
                 if (
-                    manifest.get("preprocessing") != CLASSIFIER_PREPROCESSING
+                    manifest.get("preprocessing")
+                    != (
+                        DETECTOR_PREPROCESSING if detector else CLASSIFIER_PREPROCESSING
+                    )
                     or manifest.get("input")
                     != {
                         "name": "image",
-                        "shape": [1, 3, 224, 224],
+                        "shape": [1, 3, size, size],
                         "dtype": "float32",
                         "channels": "RGB",
                     }
-                    or manifest.get("outputs") != ["probabilities"]
+                    or manifest.get("outputs")
+                    != (
+                        ["boxes", "labels", "scores"] if detector else ["probabilities"]
+                    )
+                    or (
+                        detector
+                        and manifest.get("semantics")
+                        != "xyxy in padded input pixels; label 1..K; keep score >= threshold"
+                    )
                 ):
                     raise ValueError(
                         "This ZIP uses an unsupported input, preprocessing or output format."
                     )
                 if (
                     not isinstance(classes, list)
-                    or not 2 <= len(classes) <= 10000
+                    or not (1 if detector else 2) <= len(classes) <= 10000
                     or not all(isinstance(c, str) and c.strip() for c in classes)
                     or len(set(classes)) != len(classes)
                 ):
                     raise ValueError(
                         "The ZIP must contain unique class names in output order."
                     )
-                custom = manifest["architecture"] == "custom_cnn"
+                threshold = manifest.get("threshold", None if detector else 0.5)
+                if type(threshold) not in (int, float) or not 0 <= threshold <= 1:
+                    raise ValueError(
+                        "The ZIP must contain a valid confidence threshold."
+                    )
+                custom = manifest["architecture"] in CUSTOM_ARCHITECTURES
                 definition = manifest.get("definition") if custom else None
                 if custom:
-                    revision = inspect_network(definition, len(classes))["revision"]
+                    revision = inspect_network(definition, len(classes), mode)[
+                        "revision"
+                    ]
                     if manifest.get("architecture_revision") != revision:
                         raise ValueError(
                             "The architecture revision does not match its block definition."
@@ -82,6 +116,8 @@ def import_bundle(project_id, upload):
             filename=Path(upload.filename or "model.zip").name,
             architecture=manifest["architecture"],
             classes=classes,
+            mode=mode,
+            threshold=threshold,
             preprocessing=manifest["preprocessing"],
         )
         if custom:
@@ -90,8 +126,8 @@ def import_bundle(project_id, upload):
         try:
             with db() as con:
                 con.execute("begin immediate")
-                if get(con, "projects", project_id)["mode"] != "classification":
-                    raise ValueError("Choose a classification project.")
+                if get(con, "projects", project_id)["mode"] != mode:
+                    raise ValueError("The project task changed during import.")
                 staged.replace(path)
                 con.execute(
                     "insert into bundles values(?,?,?)",

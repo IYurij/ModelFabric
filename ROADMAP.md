@@ -39,7 +39,7 @@ Use an official Torchvision ResNet-18 state dictionary downloaded to disk as the
 
 ## Object detection track
 
-Detection projects can start from Torchvision COCO weights, a compatible local detector checkpoint or random initialization. The [detector guide](README.md#train-an-object-detector) covers training and inspecting boxes in original-image coordinates.
+Detection projects support ResNet-50 FPN, MobileNetV3 Large FPN and editable Faster R-CNN architectures. Start from COCO weights, local weights, an earlier run, a ModelFabric ZIP or random initialization. Train the full network or just the class and box predictor, then compare two experiments on the same validation frames. The [detector guide](README.md#train-an-object-detector) covers training and inspecting boxes in original-image coordinates.
 
 - [x] **23. Import weights for the supported Faster R-CNN detector.** Accept a compatible detector state dictionary and flag a classifier file before training. <a name="step-23"></a>
 - [x] **24. Adapt the detector head to the project's classes.** After a short run, inspect predicted class names and box coordinates on a wide image. <a name="step-24"></a>

@@ -1,3 +1,4 @@
+import { Overlay } from "./detection-overlay";
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
@@ -13,7 +14,6 @@ import {
   active,
   api,
   architectureNames,
-  Box,
   date,
   Definition,
   file,
@@ -21,7 +21,6 @@ import {
   ModelBundle,
   percent,
   Result,
-  Row,
   Run,
   StageProps,
   status,
@@ -77,7 +76,9 @@ function History({ r }: { r: Run }) {
                     <td>{h.epoch}</td>
                     <td>{h.loss.toFixed(4)}</td>
                     <td>{percent(h.score)}</td>
-                    {hasValidationLoss && <td>{h.validation_loss?.toPrecision(4)}</td>}
+                    {hasValidationLoss && (
+                      <td>{h.validation_loss?.toPrecision(4)}</td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -94,21 +95,27 @@ function History({ r }: { r: Run }) {
   );
 }
 export function Training({ d, act, busy, go, runId }: StageProps) {
+  const detection = d.project.mode === "detection";
+  const defaultArchitecture = detection
+    ? "fasterrcnn_resnet50_fpn"
+    : "resnet18";
   const [epochs, setEpochs] = useState(5),
     [device, setDevice] = useState("auto"),
     [seed, setSeed] = useState(42),
-    [architecture, setArchitecture] = useState(
-      d.project.mode === "classification"
-        ? "resnet18"
-        : "fasterrcnn_resnet50_fpn",
-    ),
+    [architecture, setArchitecture] = useState<string>(defaultArchitecture),
     [layers, setLayers] = useState("full"),
     [replaceHead, setReplaceHead] = useState(false),
     [weights, setWeights] = useState(""),
     [weightStatus, setWeightStatus] = useState(""),
     [weightError, setWeightError] = useState(""),
     [id, setId] = useState(runId);
-  const [draft, setDraft] = useState<Definition>(() => d.project.custom_architecture ?? d.small_cnn ?? {version:1,blocks:[]});
+  const template = detection ? d.small_detector : d.small_cnn;
+  const custom =
+    architecture === "custom_cnn" || architecture === "custom_detector";
+  const [draft, setDraft] = useState<Definition>(
+    () =>
+      d.project.custom_architecture ?? template ?? { version: 1, blocks: [] },
+  );
   const weightsPicker = useRef<HTMLInputElement>(null);
   const settings = useRef<HTMLDetailsElement>(null);
   const selectedWeights = d.imported_weights.find(
@@ -116,15 +123,23 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
   );
   const parent = d.runs.find((x) => weights === "run-" + x.id);
   const bundle = d.bundles.find((x) => weights === "zip-" + x.id);
-  const editing = architecture === "custom_cnn" && !weights;
-  const inspection = useInspection(d.project.id, d.project.classes.length, editing ? draft : null);
+  const editing = custom && !weights;
+  const inspection = useInspection(
+    d.project.id,
+    d.project.classes.length,
+    editing ? draft : null,
+  );
   const sourceClasses = parent?.classes ?? bundle?.classes;
   const mismatch =
     sourceClasses &&
     JSON.stringify(sourceClasses) !== JSON.stringify(d.project.classes);
   const needsWeights =
     (editing && !inspection?.info) ||
-    (!!weights && weights !== "random" && !selectedWeights && !parent && !bundle) ||
+    (!!weights &&
+      weights !== "random" &&
+      !selectedWeights &&
+      !parent &&
+      !bundle) ||
     (mismatch && !replaceHead);
   const changeSource = (value: string) => {
     setWeights(value);
@@ -174,24 +189,22 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
         <section className="panel">
           <History r={r} />
           <div className="actions">
-            {d.project.mode === "classification" &&
-              r.best != null &&
-              !active(r) && (
-                <button
-                  className="soft"
-                  disabled={busy}
-                  onClick={() => {
-                    setArchitecture(r.architecture ?? "resnet18");
-                    changeSource("run-" + r.id);
-                    if (settings.current) {
-                      settings.current.open = true;
-                      settings.current.scrollIntoView({ block: "center" });
-                    }
-                  }}
-                >
-                  Start from this run
-                </button>
-              )}
+            {r.best != null && !active(r) && (
+              <button
+                className="soft"
+                disabled={busy}
+                onClick={() => {
+                  setArchitecture(r.architecture ?? defaultArchitecture);
+                  changeSource("run-" + r.id);
+                  if (settings.current) {
+                    settings.current.open = true;
+                    settings.current.scrollIntoView({ block: "center" });
+                  }
+                }}
+              >
+                Start from this run
+              </button>
+            )}
             {r.status === "training" ? (
               <button
                 className="soft"
@@ -251,23 +264,30 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
         >
           <details className="optional" ref={settings}>
             <summary>Training settings</summary>
-            {d.project.mode === "classification" && (
-              <label>
-                Architecture
-                <select
-                  value={architecture}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setArchitecture(e.target.value);
-                    changeSource("");
-                  }}
-                >
-                  <option value="resnet18">ResNet-18</option>
-                  <option value="mobilenet_v3_small">MobileNetV3 Small</option>
-                  <option value="custom_cnn">Custom CNN</option>
-                </select>
-              </label>
-            )}
+            <label>
+              Architecture
+              <select
+                value={architecture}
+                disabled={busy}
+                onChange={(e) => {
+                  setArchitecture(e.target.value);
+                  changeSource("");
+                }}
+              >
+                {(detection
+                  ? [
+                      "fasterrcnn_resnet50_fpn",
+                      "fasterrcnn_mobilenet_v3_large_fpn",
+                      "custom_detector",
+                    ]
+                  : ["resnet18", "mobilenet_v3_small", "custom_cnn"]
+                ).map((key) => (
+                  <option key={key} value={key}>
+                    {architectureNames[key]}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               Starting weights
               <select
@@ -278,12 +298,11 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                 }}
               >
                 <option value="">
-                  {architecture === "custom_cnn"
+                  {custom
                     ? "Random initialization"
                     : "Torchvision pretrained weights"}
                 </option>
-                {(architecture === "resnet18" ||
-                  d.project.mode === "detection") && (
+                {(architecture === "resnet18" || (detection && !custom)) && (
                   <option value="random">Random initialization</option>
                 )}
                 {d.imported_weights
@@ -298,10 +317,9 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                 {d.runs
                   .filter(
                     (x) =>
-                      d.project.mode === "classification" &&
                       x.best != null &&
                       !active(x) &&
-                      (x.architecture ?? "resnet18") === architecture,
+                      (x.architecture ?? defaultArchitecture) === architecture,
                   )
                   .map((x) => (
                     <option key={x.id} value={"run-" + x.id}>
@@ -315,19 +333,17 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                       {x.filename} · {x.id.slice(0, 8)}
                     </option>
                   ))}
-                {architecture !== "custom_cnn" && (
+                {!custom && (
                   <option value="import">Import a local weights file…</option>
                 )}
-                {d.project.mode === "classification" && (
-                  <option value="import-zip">Import a ModelFabric ZIP…</option>
-                )}
+                <option value="import-zip">Import a ModelFabric ZIP…</option>
               </select>
             </label>
-            {editing && d.small_cnn && (
+            {editing && template && (
               <ArchitectureEditor
                 project={d.project.id}
                 draft={draft}
-                template={d.small_cnn}
+                template={template}
                 update={setDraft}
                 inspection={inspection}
                 act={act}
@@ -383,13 +399,16 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
                       checked={replaceHead}
                       onChange={(e) => setReplaceHead(e.target.checked)}
                     />
-                    Use a new output layer for the project classes
+                    {detection
+                      ? "Use a new class and box predictor for the project classes"
+                      : "Use a new output layer for the project classes"}
                   </label>
                 </>
               ) : (
                 <p>
-                  Class names and order match. The trained output layer will be
-                  reused.
+                  {detection
+                    ? "Class names and order match. The trained class and box predictor will be reused."
+                    : "Class names and order match. The trained output layer will be reused."}
                 </p>
               ))}
             {d.project.mode === "detection" && selectedWeights && (
@@ -399,22 +418,22 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
               </p>
             )}
             {d.project.mode === "detection" && weights === "random" && (
-              <p>
-                The detector and its ResNet-50 backbone will train from scratch.
-              </p>
+              <p>{architectureNames[architecture]} will train from scratch.</p>
             )}
-            {d.project.mode === "classification" && (
-              <label>
-                Layers to train
-                <select
-                  value={layers}
-                  onChange={(e) => setLayers(e.target.value)}
-                >
-                  <option value="full">Full network</option>
-                  <option value="output">Output layer only</option>
-                </select>
-              </label>
-            )}
+            <label>
+              Layers to train
+              <select
+                value={layers}
+                onChange={(e) => setLayers(e.target.value)}
+              >
+                <option value="full">Full network</option>
+                <option value="output">
+                  {detection
+                    ? "Class and box predictor only"
+                    : "Output layer only"}
+                </option>
+              </select>
+            </label>
             <div className="line-fields">
               <label>
                 Number of epochs
@@ -478,12 +497,12 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
         <TryImage
           key={bundle.id}
           endpoint={`projects/${d.project.id}/bundles/${bundle.id}/preview/image`}
-          mode="classification"
+          mode={d.project.mode}
           disabled={busy}
           bearingExample={false}
         />
       )}
-      {d.project.mode === "classification" && <CompareRuns d={d} />}
+      <CompareRuns d={d} />
       <Split d={d} />
       {r && (
         <>
@@ -547,50 +566,6 @@ export function Training({ d, act, busy, go, runId }: StageProps) {
   );
 }
 
-function Overlay({ row, classes }: { row: Row; classes: string[] }) {
-  const w = Math.max(row.width, row.height) / 150;
-  return (
-    <svg
-      className="overlay"
-      role="img"
-      aria-label={row.name}
-      viewBox={`0 0 ${row.width} ${row.height}`}
-    >
-      <image href={file(row.id)} width={row.width} height={row.height} />
-      {[
-        [row.truth, "#38dd9d"],
-        [row.pred, "#ff914d"],
-      ].map(
-        ([list, color], k) =>
-          Array.isArray(list) &&
-          (list as Box[]).map((b, i) => (
-            <g key={k + "-" + i}>
-              <rect
-                x={b.xyxy[0]}
-                y={b.xyxy[1]}
-                width={b.xyxy[2] - b.xyxy[0]}
-                height={b.xyxy[3] - b.xyxy[1]}
-                stroke={String(color)}
-                strokeWidth={w}
-                fill="none"
-              />
-              <text
-                x={b.xyxy[0]}
-                y={Math.max(w * 5, b.xyxy[1] + (k ? 5 : -1) * w)}
-                fontSize={w * 5}
-                fill={String(color)}
-                stroke="black"
-                strokeWidth={w * 0.7}
-                paintOrder="stroke"
-              >
-                {classes[b.label]}
-              </text>
-            </g>
-          )),
-      )}
-    </svg>
-  );
-}
 function Results({
   data,
   history,

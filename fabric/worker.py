@@ -5,6 +5,7 @@ import time
 
 from .store import (
     BUILTIN_ARCHITECTURES,
+    CUSTOM_ARCHITECTURES,
     RUNS,
     WEIGHTS,
     db,
@@ -65,7 +66,7 @@ def run(key, action):
                 architecture,
                 count,
                 pretrained=not cfg.get("random_init", False)
-                and architecture != "custom_cnn",
+                and architecture not in CUSTOM_ARCHITECTURES,
                 definition=snap.get("definition"),
             )
         else:
@@ -86,6 +87,8 @@ def run(key, action):
         if head_only:
             net.requires_grad_(False)
             output_layer(net).requires_grad_(True)
+        elif mode == "detection":
+            net.requires_grad_(True)
         optimizer = torch.optim.AdamW(
             (p for p in net.parameters() if p.requires_grad), lr=0.0001
         )

@@ -14,7 +14,14 @@ from PIL import Image, ImageDraw
 from torch import nn
 from .learning import load_image
 from .metrics import explain, iou
-from .store import CLASSIFIER_PREPROCESSING, MEDIA, dump, read_file
+from .store import (
+    CUSTOM_ARCHITECTURES,
+    DETECTOR_PREPROCESSING,
+    CLASSIFIER_PREPROCESSING,
+    MEDIA,
+    dump,
+    read_file,
+)
 
 
 class Portable(nn.Module):
@@ -262,17 +269,7 @@ def export_model(net, folder, snap, result, architecture):
             "dtype": "float32",
             "channels": "RGB",
         },
-        preprocessing={
-            "resize": "letterbox",
-            "interpolation": "PIL bilinear",
-            "scale": "1/255",
-            "fill": 0,
-            "dimensions": "w=round(W*640/max(W,H)), h=round(H*640/max(W,H)), each >=1",
-            "padding": "dx=(640-w)//2, dy=(640-h)//2",
-            "inverse": "clip x=(x-dx)*W/w, y=(y-dy)*H/h to original image bounds",
-        }
-        if detector
-        else CLASSIFIER_PREPROCESSING,
+        preprocessing=DETECTOR_PREPROCESSING if detector else CLASSIFIER_PREPROCESSING,
         outputs=names,
         semantics="xyxy in padded input pixels; label 1..K; keep score >= threshold"
         if detector
@@ -283,7 +280,7 @@ def export_model(net, folder, snap, result, architecture):
     report(folder, snap, result, parity)
     if "source_weights" in snap:
         meta["source_weights"] = snap["source_weights"]
-    if architecture == "custom_cnn":
+    if architecture in CUSTOM_ARCHITECTURES:
         meta.update(
             definition=snap["definition"],
             architecture_revision=snap["architecture_revision"],

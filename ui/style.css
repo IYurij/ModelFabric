@@ -1136,6 +1136,13 @@ progress {
 .examples figcaption {
   padding: 8px;
 }
+.detector-comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+}
+.detector-comparison figure { margin: 0; }
+.detector-comparison .overlay { height: auto; }
 .examples b,
 .examples small {
   display: block;

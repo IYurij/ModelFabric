@@ -7,7 +7,7 @@ import os
 import time
 
 from .store import (
-    BUILTIN_ARCHITECTURES,
+    DETECTORS,
     CLASSIFIER_PREPROCESSING,
     CLASSIFIERS,
     MEDIA,
@@ -28,6 +28,8 @@ from torchvision.models import (
 )
 from torchvision.models.detection import (
     FasterRCNN_ResNet50_FPN_Weights,
+    FasterRCNN_MobileNet_V3_Large_FPN_Weights,
+    fasterrcnn_mobilenet_v3_large_fpn,
     fasterrcnn_resnet50_fpn,
 )
 from torchvision.models.detection.faster_rcnn import FastRCNNPredictor
@@ -47,10 +49,18 @@ def classifier(architecture, pretrained=False):
 
 
 def output_layer(net):
+    if hasattr(net, "roi_heads"):
+        return net.roi_heads.box_predictor
     return net.fc if hasattr(net, "fc") else net.classifier[-1]
 
 
 def replace_output(net, count):
+    if hasattr(net, "roi_heads"):
+        predictor = output_layer(net)
+        net.roi_heads.box_predictor = FastRCNNPredictor(
+            predictor.cls_score.in_features, count + 1
+        )
+        return
     layer = nn.Linear(output_layer(net).in_features, count)
     if hasattr(net, "fc"):
         net.fc = layer
@@ -126,8 +136,35 @@ def align_detector_topk(net):
     return net
 
 
-def detector(classes_with_background, *, frozen_norm):
+DETECTOR_FACTORIES = {
+    "fasterrcnn_resnet50_fpn": (
+        fasterrcnn_resnet50_fpn,
+        FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
+    ),
+    "fasterrcnn_mobilenet_v3_large_fpn": (
+        fasterrcnn_mobilenet_v3_large_fpn,
+        FasterRCNN_MobileNet_V3_Large_FPN_Weights.DEFAULT,
+    ),
+}
+
+
+def detector(classes_with_background, *, frozen_norm, architecture=DETECTORS[0]):
     options = dict(min_size=640, max_size=640, box_score_thresh=0.001)
+    if architecture == "fasterrcnn_mobilenet_v3_large_fpn":
+        from torchvision.ops.misc import FrozenBatchNorm2d
+
+        net = fasterrcnn_mobilenet_v3_large_fpn(
+            weights=None,
+            weights_backbone=None,
+            num_classes=classes_with_background,
+            **options,
+        )
+        if frozen_norm:
+            body = net.backbone.body
+            for name, layer in list(body.named_modules()):
+                if isinstance(layer, nn.BatchNorm2d):
+                    body.set_submodule(name, FrozenBatchNorm2d(layer.num_features))
+        return align_detector_topk(net)
     if not frozen_norm:
         return align_detector_topk(
             fasterrcnn_resnet50_fpn(
@@ -149,7 +186,7 @@ def detector(classes_with_background, *, frozen_norm):
     return align_detector_topk(FasterRCNN(backbone, classes_with_background, **options))
 
 
-def detector_from_weights(stream, expected_classes=None):
+def detector_from_weights(stream, expected_classes=None, architecture=DETECTORS[0]):
     state = load_tensors(stream)
     scores = state.get("roi_heads.box_predictor.cls_score.weight")
     if (
@@ -159,7 +196,7 @@ def detector_from_weights(stream, expected_classes=None):
         or scores.shape[0] < 2
     ):
         raise ValueError(
-            "Choose a Faster R-CNN ResNet-50 FPN detector state dictionary with a box predictor."
+            "Choose a Faster R-CNN detector state dictionary with a box predictor."
         )
     count = scores.shape[0]
     if expected_classes is not None and count != expected_classes + 1:
@@ -167,13 +204,18 @@ def detector_from_weights(stream, expected_classes=None):
             "The detector checkpoint does not match the saved project classes."
         )
     net = detector(
-        count, frozen_norm="backbone.body.bn1.num_batches_tracked" not in state
+        count,
+        architecture=architecture,
+        frozen_norm=not any(
+            key.startswith("backbone.body.") and key.endswith(".num_batches_tracked")
+            for key in state
+        ),
     )
     try:
         net.load_state_dict(state, strict=True)
     except (RuntimeError, ValueError) as exc:
         raise ValueError(
-            "These weights do not match Faster R-CNN ResNet-50 FPN."
+            f"These weights do not match the selected Faster R-CNN architecture ({architecture})."
         ) from exc
     return net
 
@@ -191,14 +233,19 @@ def model_for(architecture, count, pretrained=False, imported=None, definition=N
         )
         replace_output(net, count)
         return net
-    if architecture != BUILTIN_ARCHITECTURES["detection"]:
+    if architecture == "custom_detector":
+        from .architectures import build_detector
+
+        return align_detector_topk(build_detector(definition, count))
+    if architecture not in DETECTORS:
         raise ValueError(f"Unsupported model architecture: {architecture}")
     if imported is not None:
-        net = detector_from_weights(imported)
+        net = detector_from_weights(imported, architecture=architecture)
     elif pretrained:
+        factory, weights = DETECTOR_FACTORIES[architecture]
         net = align_detector_topk(
-            fasterrcnn_resnet50_fpn(
-                weights=FasterRCNN_ResNet50_FPN_Weights.DEFAULT,
+            factory(
+                weights=weights,
                 weights_backbone=None,
                 min_size=640,
                 max_size=640,
@@ -206,16 +253,16 @@ def model_for(architecture, count, pretrained=False, imported=None, definition=N
             )
         )
     else:
-        return detector(count + 1, frozen_norm=False)
-    net.roi_heads.box_predictor = FastRCNNPredictor(
-        net.roi_heads.box_predictor.cls_score.in_features, count + 1
-    )
+        return detector(count + 1, frozen_norm=False, architecture=architecture)
+    replace_output(net, count)
     return net
 
 
 def restore_model(architecture, count, weights, definition=None):
-    if architecture == BUILTIN_ARCHITECTURES["detection"]:
-        return detector_from_weights(weights, expected_classes=count).eval()
+    if architecture in DETECTORS:
+        return detector_from_weights(
+            weights, expected_classes=count, architecture=architecture
+        ).eval()
     net = model_for(architecture, count, definition=definition)
     net.load_state_dict(load_tensors(weights))
     return net.eval()
@@ -389,8 +436,11 @@ def evaluate(net, snap, part, threshold, device):
 
 
 def train_epoch(net, items, mode, device, optimizer, generator, stop, head_only=False):
-    net.train(not head_only)
+    net.train(not head_only or mode == "detection")
     if head_only:
+        if mode == "detection":
+            # The detector needs training mode to compute losses. Keep backbone statistics fixed.
+            net.backbone.eval()
         output_layer(net).train()
     order = torch.randperm(len(items), generator=generator).tolist()
     size = 8 if mode == "classification" else 2

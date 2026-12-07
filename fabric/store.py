@@ -12,6 +12,17 @@ MEDIA = ROOT / "media"
 RUNS = ROOT / "runs"
 WEIGHTS = ROOT / "weights"
 CLASSIFIERS = ("resnet18", "mobilenet_v3_small")
+DETECTORS = ("fasterrcnn_resnet50_fpn", "fasterrcnn_mobilenet_v3_large_fpn")
+CUSTOM_ARCHITECTURES = ("custom_cnn", "custom_detector")
+DETECTOR_PREPROCESSING = {
+    "resize": "letterbox",
+    "interpolation": "PIL bilinear",
+    "scale": "1/255",
+    "fill": 0,
+    "dimensions": "w=round(W*640/max(W,H)), h=round(H*640/max(W,H)), each >=1",
+    "padding": "dx=(640-w)//2, dy=(640-h)//2",
+    "inverse": "clip x=(x-dx)*W/w, y=(y-dy)*H/h to original image bounds",
+}
 CLASSIFIER_PREPROCESSING = {
     "resize": [224, 224],
     "interpolation": "PIL bilinear",

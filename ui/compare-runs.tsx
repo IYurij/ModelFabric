@@ -1,3 +1,4 @@
+import { Overlay } from "./detection-overlay";
 import { useEffect, useState } from "react";
 import {
   active,
@@ -11,18 +12,30 @@ import {
 } from "./types";
 
 const version = (r: Run) => r.dataset_version ?? r.version;
-const runLabel = (r: Run) =>
-  `${architectureNames[r.architecture ?? "resnet18"]} · ${r.id.slice(0, 8)}`;
+const runLabel = (r: Run, detection: boolean) =>
+  `${architectureNames[r.architecture ?? (detection ? "fasterrcnn_resnet50_fpn" : "resnet18")]} · ${r.id.slice(0, 8)}`;
 
 function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
-  const [results, setResults] = useState<Result[]>([]);
+  const detection = d.project.mode === "detection";
+  type ComparisonResult = Pick<
+    Result,
+    "rows" | "summary" | "classes" | "device" | "threshold" | "size"
+  > & { explanation?: Result["explanation"] };
+  const [results, setResults] = useState<ComparisonResult[]>([]);
   const [error, setError] = useState("");
   const [image, setImage] = useState("");
   useEffect(() => {
     let live = true;
-    Promise.all(
-      [left.id, right.id].map((id) => api<Result>(`runs/${id}/results/val`)),
-    )
+    const request = detection
+      ? api<ComparisonResult[]>(
+          `projects/${d.project.id}/compare-detections?left=${left.id}&right=${right.id}`,
+        )
+      : Promise.all(
+          [left.id, right.id].map((id) =>
+            api<Result>(`runs/${id}/results/val`),
+          ),
+        );
+    request
       .then((data) => {
         if (live) setResults(data);
       })
@@ -32,7 +45,7 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
     return () => {
       live = false;
     };
-  }, [left.id, right.id]);
+  }, [detection, d.project.id, left.id, right.id]);
   if (error) return <p role="alert">{error}</p>;
   if (!results.length) return <p role="status">Loading validation results…</p>;
   const [a, b] = results;
@@ -43,8 +56,16 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
   ) {
     return <p role="alert">The saved validation images differ.</p>;
   }
-  const different = a.rows.filter((row) => row.pred !== byId.get(row.id)?.pred);
-  const selected = different.find((row) => row.id === image);
+  const different = a.rows.filter((row) =>
+    detection
+      ? JSON.stringify(row.pred) !== JSON.stringify(byId.get(row.id)?.pred)
+      : row.pred !== byId.get(row.id)?.pred,
+  );
+  const differentIds = new Set(different.map((row) => row.id));
+  const choices = detection
+    ? [...different, ...a.rows.filter((row) => !differentIds.has(row.id))]
+    : different;
+  const selected = choices.find((row) => row.id === image);
   function source(r: Run) {
     if (r.config.parent_run) return "Run " + r.config.parent_run.slice(0, 8);
     if (r.config.bundle_id)
@@ -52,12 +73,19 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
         d.bundles.find((m) => m.id === r.config.bundle_id)?.filename ??
         "Imported ZIP"
       );
-    return r.source_weights?.filename ?? (r.config.random_init || r.architecture === "custom_cnn" ? "Random initialization" : "Torchvision pretrained weights");
+    return (
+      r.source_weights?.filename ??
+      (r.config.random_init || r.architecture?.startsWith("custom_")
+        ? "Random initialization"
+        : "Torchvision pretrained weights")
+    );
   }
   return (
     <>
       <p>
         Dataset {version(left)} · {a.rows.length} validation images
+        {detection &&
+          ` · Shared confidence threshold ${a.threshold} (higher saved threshold)`}
       </p>
       <div className="table-scroll">
         <table>
@@ -65,7 +93,7 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
             <tr>
               <th>Experiment</th>
               {[left, right].map((r) => (
-                <th key={r.id}>{runLabel(r)}</th>
+                <th key={r.id}>{runLabel(r, detection)}</th>
               ))}
             </tr>
           </thead>
@@ -77,10 +105,34 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
               ))}
             </tr>
             <tr>
-              <th>Validation accuracy</th>
+              <th>{detection ? "Validation mAP" : "Validation accuracy"}</th>
               {results.map((v, i) => (
                 <td key={i}>
-                  {percent(v.summary.accuracy)} · {v.explanation.headline}
+                  {detection
+                    ? percent(v.summary.map)
+                    : `${percent(v.summary.accuracy)} · ${v.explanation?.headline}`}
+                </td>
+              ))}
+            </tr>
+            {detection &&
+              (["fn", "fp"] as const).map((metric) => (
+                <tr key={metric}>
+                  <th>
+                    {metric === "fn" ? "Missed objects" : "False detections"}
+                  </th>
+                  {results.map((v, i) => (
+                    <td key={i}>
+                      {v.rows.reduce((n, row) => n + (row[metric] ?? 0), 0)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            <tr>
+              <th>Inference time per image</th>
+              {results.map((v, i) => (
+                <td key={i}>
+                  {v.summary.latency?.toFixed(1)} ms · {v.device} · {v.size} ×{" "}
+                  {v.size}
                 </td>
               ))}
             </tr>
@@ -97,14 +149,19 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
           </tbody>
         </table>
       </div>
-      {different.length ? (
+      {choices.length ? (
         <label>
-          Different predictions ({different.length})
+          {detection
+            ? `Inspect validation image (${different.length} with different predictions)`
+            : `Different predictions (${different.length})`}
           <select value={image} onChange={(e) => setImage(e.target.value)}>
             <option value="">Choose an image</option>
-            {different.map((row) => (
+            {choices.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.name}
+                {detection && differentIds.has(row.id)
+                  ? " · Predictions differ"
+                  : ""}
               </option>
             ))}
           </select>
@@ -112,7 +169,23 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
       ) : (
         <p>All validation predictions agree.</p>
       )}
-      {selected && (
+      {selected && detection && (
+        <div>
+          <p>Green boxes show annotations. Orange boxes show predictions.</p>
+          <div className="detector-comparison">
+            {[selected, byId.get(selected.id)!].map((row, i) => (
+              <figure key={i}>
+                <Overlay row={row} classes={a.classes} />
+                <figcaption>
+                  {runLabel([left, right][i], detection)} · {row.fn} missed ·{" "}
+                  {row.fp} false
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      )}
+      {selected && !detection && (
         <figure>
           <img
             className="trial-image"
@@ -121,8 +194,9 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
           />
           <figcaption>
             {selected.name} · Actual: {a.classes[Number(selected.truth)]} ·{" "}
-            {runLabel(left)}: {a.classes[Number(selected.pred)]} ·{" "}
-            {runLabel(right)}: {b.classes[Number(byId.get(selected.id)?.pred)]}
+            {runLabel(left, detection)}: {a.classes[Number(selected.pred)]} ·{" "}
+            {runLabel(right, detection)}:{" "}
+            {b.classes[Number(byId.get(selected.id)?.pred)]}
           </figcaption>
         </figure>
       )}
@@ -131,6 +205,7 @@ function Comparison({ left, right, d }: { left: Run; right: Run; d: Detail }) {
 }
 
 export function CompareRuns({ d }: { d: Detail }) {
+  const detection = d.project.mode === "detection";
   const [first, setFirst] = useState(""),
     [second, setSecond] = useState("");
   const [open, setOpen] = useState(false);
@@ -162,7 +237,7 @@ export function CompareRuns({ d }: { d: Detail }) {
               >
                 {runs.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {runLabel(r)}
+                    {runLabel(r, detection)}
                   </option>
                 ))}
               </select>
@@ -175,7 +250,7 @@ export function CompareRuns({ d }: { d: Detail }) {
               >
                 {others.map((r) => (
                   <option key={r.id} value={r.id}>
-                    {runLabel(r)}
+                    {runLabel(r, detection)}
                   </option>
                 ))}
               </select>

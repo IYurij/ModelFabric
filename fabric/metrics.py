@@ -63,6 +63,16 @@ def detection_scores(rows, label, threshold, overlap):
     return rates(good, len(hits) - good, total - good), ap
 
 
+def threshold_detection_rows(rows, classes, threshold):
+    for row in rows:
+        stats = [
+            detection_scores([row], i, threshold, 0.5)[0] for i in range(len(classes))
+        ]
+        row["fp"] = sum(s["fp"] for s in stats)
+        row["fn"] = sum(s["fn"] for s in stats)
+        row["pred"] = [b for b in row["pred"] if b["score"] >= threshold]
+
+
 def summarize(rows, classes, mode, threshold):
     n = len(classes)
     per = []
@@ -90,11 +100,7 @@ def summarize(rows, classes, mode, threshold):
                 aps.append(score["map"])
             per.append(score)
         summary["map"] = sum(aps) / len(aps) if aps else None
-        for row in rows:
-            stats = [detection_scores([row], i, threshold, 0.5)[0] for i in range(n)]
-            row["fp"] = sum(s["fp"] for s in stats)
-            row["fn"] = sum(s["fn"] for s in stats)
-            row["pred"] = [b for b in row["pred"] if b["score"] >= threshold]
+        threshold_detection_rows(rows, classes, threshold)
     for metric in ("precision", "recall", "f1"):
         values = [
             c[metric] if c[metric] is not None else 0

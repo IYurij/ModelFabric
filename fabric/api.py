@@ -17,10 +17,12 @@ from .media import check, extract, import_files, thumbnail, validate_box
 from .sample import _render_bearing, sample_data, practice_frames, check_practice
 from PIL import ImageDraw
 from .legacy import migrate_examples, translate_snapshot
-from .architectures import SMALL_CNN, inspect_network
+from .architectures import SMALL_CNN, SMALL_DETECTOR, inspect_network
 from .store import (
     BUILTIN_ARCHITECTURES,
     CLASSIFIERS,
+    CUSTOM_ARCHITECTURES,
+    DETECTORS,
     MEDIA,
     RUNS,
     WEIGHTS,
@@ -234,11 +236,7 @@ def detail(key: str):
         media = records(con, "media", key)
         runs = [live_run(con, r) for r in reversed(records(con, "runs", key))]
         for run in runs:
-            if (
-                p["mode"] == "classification"
-                and "classes" not in run
-                and run["best"] is not None
-            ):
+            if "classes" not in run and run["best"] is not None:
                 run["classes"] = snapshot_classes(
                     run["id"], p.get("template") == "legacy-bearing"
                 )
@@ -249,6 +247,7 @@ def detail(key: str):
         split = split_data(p, images)
         return dict(
             bundles=records(con, "bundles", key),
+            small_detector=SMALL_DETECTOR if p["mode"] == "detection" else None,
             small_cnn=SMALL_CNN if p["mode"] == "classification" else None,
             imported_weights=[
                 dict(row)
@@ -394,7 +393,12 @@ def annotate(key: str, data: Annotation):
 def upload_weights(
     key: str,
     file: UploadFile = File(...),
-    architecture: Literal["resnet18", "mobilenet_v3_small", "fasterrcnn_resnet50_fpn"]
+    architecture: Literal[
+        "resnet18",
+        "mobilenet_v3_small",
+        "fasterrcnn_mobilenet_v3_large_fpn",
+        "fasterrcnn_resnet50_fpn",
+    ]
     | None = None,
 ):
     from .weights import import_weights
@@ -431,8 +435,8 @@ def preview_bundle(key: str, bundle_id: str, image: UploadFile = File(...)):
     return preview_image(
         WEIGHTS / key / (bundle_id + ".pt"),
         bundle["architecture"],
-        dict(mode="classification", classes=bundle["classes"]),
-        0.5,
+        dict(mode=bundle.get("mode", "classification"), classes=bundle["classes"]),
+        bundle.get("threshold", 0.5),
         image.file,
         bundle.get("definition"),
     )
@@ -442,8 +446,7 @@ def preview_bundle(key: str, bundle_id: str, image: UploadFile = File(...)):
 def check_architecture(key: str, definition: dict):
     with db() as con:
         project = get(con, "projects", key)
-    check(project["mode"] == "classification", "Choose a classification project.")
-    return inspect_network(definition, len(project["classes"]))
+    return inspect_network(definition, len(project["classes"]), project["mode"])
 
 
 @app.put("/api/projects/{key}/architecture")
@@ -451,8 +454,7 @@ def save_architecture(key: str, definition: dict):
     with db() as con:
         con.execute("begin immediate")
         project = get(con, "projects", key)
-        check(project["mode"] == "classification", "Choose a classification project.")
-        info = inspect_network(definition, len(project["classes"]))
+        info = inspect_network(definition, len(project["classes"]), project["mode"])
         project["custom_architecture"] = definition
         save(con, "projects", project)
         return info
@@ -472,7 +474,12 @@ class Training(BaseModel):
     weights_sha256: str | None = Field(default=None, pattern="^[0-9a-f]{64}$")
     architecture: (
         Literal[
-            "resnet18", "mobilenet_v3_small", "fasterrcnn_resnet50_fpn", "custom_cnn"
+            "resnet18",
+            "mobilenet_v3_small",
+            "fasterrcnn_mobilenet_v3_large_fpn",
+            "fasterrcnn_resnet50_fpn",
+            "custom_cnn",
+            "custom_detector",
         ]
         | None
     ) = None
@@ -528,23 +535,22 @@ def train(key: str, config: Training):
         check(
             architecture in (*CLASSIFIERS, "custom_cnn")
             if classification
-            else architecture == BUILTIN_ARCHITECTURES["detection"],
+            else architecture in (*DETECTORS, "custom_detector"),
             "Choose an architecture for this task.",
         )
         reusing = config.parent_run is not None or config.bundle_id is not None
         check(
             not config.random_init
             or (
-                architecture
-                in ("resnet18", "custom_cnn", BUILTIN_ARCHITECTURES["detection"])
+                architecture in ("resnet18", *CUSTOM_ARCHITECTURES, *DETECTORS)
                 and not reusing
                 and config.weights_sha256 is None
             ),
             "Select a supported architecture and start a new run without source weights for random initialization.",
         )
         check(
-            config.definition is None or architecture == "custom_cnn",
-            "Select Custom CNN to use a block definition.",
+            config.definition is None or architecture in CUSTOM_ARCHITECTURES,
+            "Choose a custom architecture to use a block definition.",
         )
         definition = config.definition
         check(
@@ -555,11 +561,7 @@ def train(key: str, config: Training):
             <= 1,
             "Choose one source of starting weights.",
         )
-        check(
-            classification
-            or not (config.bundle_id or config.parent_run or config.layers == "output"),
-            "These training options require classification.",
-        )
+        threshold = 0.5
         if config.parent_run is not None:
             parent = get(con, "runs", config.parent_run)
             check(
@@ -569,13 +571,16 @@ def train(key: str, config: Training):
                 "Choose a completed checkpoint in this project.",
             )
             check(
-                parent.get("architecture", "resnet18") == architecture,
+                parent.get("architecture", BUILTIN_ARCHITECTURES[p["mode"]])
+                == architecture,
                 "Select the architecture of the source run.",
             )
+            if not classification:
+                threshold = read_file(RUNS / parent["id"] / "val.json")["threshold"]
             source_classes = snapshot_classes(
                 parent["id"], p.get("template") == "legacy-bearing"
             )
-            if architecture == "custom_cnn":
+            if architecture in CUSTOM_ARCHITECTURES:
                 definition = read_file(RUNS / parent["id"] / "snapshot.json")[
                     "definition"
                 ]
@@ -594,8 +599,10 @@ def train(key: str, config: Training):
                 bundle["architecture"] == architecture,
                 "Select the architecture of the imported ZIP.",
             )
+            if not classification:
+                threshold = bundle["threshold"]
             source_classes = bundle["classes"]
-            if architecture == "custom_cnn":
+            if architecture in CUSTOM_ARCHITECTURES:
                 definition = bundle["definition"]
             check(
                 (WEIGHTS / key / (bundle["id"] + ".pt")).is_file(),
@@ -624,14 +631,19 @@ def train(key: str, config: Training):
             snap["source_weights"] = {k: source[k] for k in ("filename", "sha256")}
         version = dataset_version(p, media, split["parts"])
         revision = None
-        if architecture == "custom_cnn":
+        if architecture in CUSTOM_ARCHITECTURES:
             check(
                 config.definition is None or config.definition == definition,
                 "The selected checkpoint uses a different architecture revision.",
             )
             if definition is None:
-                definition = p.get("custom_architecture", SMALL_CNN)
-            revision = inspect_network(definition, len(p["classes"]))["revision"]
+                definition = p.get(
+                    "custom_architecture",
+                    SMALL_CNN if classification else SMALL_DETECTOR,
+                )
+            revision = inspect_network(definition, len(p["classes"]), p["mode"])[
+                "revision"
+            ]
             snap.update(definition=definition, architecture_revision=revision)
         r = dict(
             id=uid(),
@@ -645,7 +657,7 @@ def train(key: str, config: Training):
             status="training",
             history=[],
             config=config.model_dump(),
-            threshold=0.5,
+            threshold=threshold,
             locked=False,
             stage="train",
             best=None,
@@ -712,7 +724,7 @@ def results(key: str, part: Literal["val", "test"]):
     )
     result["source_weights"] = run.get("source_weights")
     result["architecture_revision"] = run.get("architecture_revision")
-    if run.get("architecture") == "custom_cnn":
+    if run.get("architecture") in CUSTOM_ARCHITECTURES:
         result["definition"] = read_file(path.parent / "snapshot.json")["definition"]
     if project.get("template") == "legacy-bearing":
         translate_snapshot(read_file(path.parent / "snapshot.json"), result)
@@ -735,6 +747,54 @@ def results(key: str, part: Literal["val", "test"]):
         other: correct_frames(read_file(other_path)) if other_path.exists() else None,
     }
     return result
+
+
+@app.get("/api/projects/{key}/compare-detections")
+def compare_detections(key: str, left: str, right: str):
+    from .metrics import threshold_detection_rows
+
+    with db() as con:
+        project = get(con, "projects", key)
+        runs = [get(con, "runs", run_id) for run_id in (left, right)]
+    check(
+        project["mode"] == "detection" and left != right,
+        "Choose two detector experiments.",
+    )
+    check(
+        all(
+            r["project"] == key and r["best"] is not None and r["status"] not in ACTIVE
+            for r in runs
+        ),
+        "Choose two finished experiments from this project.",
+    )
+    check(
+        runs[0]["version"] == runs[1]["version"],
+        "Choose experiments trained on the same dataset version.",
+    )
+    pair = [read_file(RUNS / r["id"] / "val.json") for r in runs]
+    check(
+        pair[0]["classes"] == pair[1]["classes"]
+        and {row["id"] for row in pair[0]["rows"]}
+        == {row["id"] for row in pair[1]["rows"]},
+        "The saved validation images or classes differ.",
+    )
+    # Older validation files only contain boxes above their original threshold.
+    threshold = max(result["threshold"] for result in pair)
+    comparison = []
+    for result in pair:
+        if threshold != result["threshold"]:
+            threshold_detection_rows(result["rows"], result["classes"], threshold)
+        comparison.append(
+            dict(
+                rows=result["rows"],
+                classes=result["classes"],
+                threshold=threshold,
+                summary={k: result["summary"][k] for k in ("map", "latency")},
+                size=result["size"],
+                device=result["device"],
+            )
+        )
+    return comparison
 
 
 @app.get("/api/runs/{key}/download")

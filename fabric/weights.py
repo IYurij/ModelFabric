@@ -5,7 +5,7 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.request import urlopen
 
-from .store import BUILTIN_ARCHITECTURES, CLASSIFIERS, ROOT, WEIGHTS, db, get
+from .store import BUILTIN_ARCHITECTURES, CLASSIFIERS, DETECTORS, ROOT, WEIGHTS, db, get
 
 RESNET18_FILE = "resnet18-f37072fd.pth"
 RESNET18_URL = "https://download.pytorch.org/models/" + RESNET18_FILE
@@ -60,7 +60,7 @@ def save_weights(
         mode = get(con, "projects", project_id)["mode"]
     if architecture is None:
         architecture = BUILTIN_ARCHITECTURES[mode]
-    is_detector = architecture == BUILTIN_ARCHITECTURES["detection"]
+    is_detector = architecture in DETECTORS
     if not is_detector and architecture not in CLASSIFIERS:
         raise ValueError("Choose a supported model architecture.")
     if is_detector != (mode == "detection"):
@@ -82,7 +82,7 @@ def save_weights(
             )
         with path.open("rb") as stream:
             if is_detector:
-                detector_from_weights(stream)
+                detector_from_weights(stream, architecture=architecture)
             else:
                 imported_classifier(stream, architecture)
         with db() as con:

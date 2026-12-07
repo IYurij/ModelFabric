@@ -87,6 +87,11 @@ export function ArchitectureEditor({
 }) {
   const [insert, setInsert] = useState("Conv2D");
   const blocks = draft.blocks;
+  const detector = template.anchor_sizes !== undefined;
+  const anchors = draft.anchor_sizes ?? [];
+  const nextAnchor = [16, 32, 64, 96, 128, 192, 256, 384, 512, 640].find(
+    (size) => !anchors.includes(size),
+  );
   const change = (blocks: Block[]) => update({ ...draft, blocks });
   const edit = (i: number, b: Block) =>
     change(blocks.map((old, j) => (j === i ? b : old)));
@@ -100,13 +105,13 @@ export function ArchitectureEditor({
       <legend>Architecture editor</legend>
       <div className="actions">
         <button className="soft" type="button" onClick={() => update(template)}>
-          Copy small CNN template
+          {detector ? "Copy detector template" : "Copy small CNN template"}
         </button>
         <button className="soft" type="button" onClick={() => change([])}>
           Start empty
         </button>
       </div>
-      <p>Input · RGB image · 3 × 224 × 224</p>
+      <p>Input · RGB image · {detector ? "3 × 640 × 640" : "3 × 224 × 224"}</p>
       {blocks.map((block, i) => {
         const layer = inspection?.info?.layers[i];
         return (
@@ -206,7 +211,12 @@ export function ArchitectureEditor({
         <label>
           Block to add
           <select value={insert} onChange={(e) => setInsert(e.target.value)}>
-            {defaults.map((b) => (
+            {(detector
+              ? defaults.filter(
+                  (b) => b.type !== "Dense" && b.type !== "Flatten",
+                )
+              : defaults
+            ).map((b) => (
               <option key={b.type}>{b.type}</option>
             ))}
           </select>
@@ -221,6 +231,67 @@ export function ArchitectureEditor({
           Add block
         </button>
       </div>
+      {detector && (
+        <fieldset>
+          <legend>Region proposals and box head</legend>
+          <p>
+            Anchor sizes are measured in pixels on the 640 × 640 input. The box
+            head uses pooled features from each proposed region.
+          </p>
+          {anchors.map((value, i, sizes) => (
+            <div className="actions" key={i}>
+              <NumberField
+                name={`Anchor size ${i + 1} (px)`}
+                value={value}
+                change={(n) =>
+                  update({
+                    ...draft,
+                    anchor_sizes: sizes.map((old, j) => (j === i ? n : old)),
+                  })
+                }
+              />
+              <button
+                type="button"
+                className="text-btn"
+                disabled={sizes.length === 1}
+                onClick={() =>
+                  update({
+                    ...draft,
+                    anchor_sizes: sizes.filter((_, j) => j !== i),
+                  })
+                }
+              >
+                Remove anchor
+              </button>
+            </div>
+          ))}
+          <button
+            type="button"
+            className="soft"
+            disabled={anchors.length >= 8}
+            onClick={() =>
+              update({
+                ...draft,
+                anchor_sizes: [...anchors, nextAnchor!],
+              })
+            }
+          >
+            Add anchor
+          </button>
+          <div className="line-fields">
+            <NumberField
+              name="ROI pooling size"
+              value={draft.roi_size!}
+              change={(roi_size) => update({ ...draft, roi_size })}
+            />
+            <NumberField
+              name="Box head features"
+              value={draft.head_features!}
+              change={(head_features) => update({ ...draft, head_features })}
+            />
+          </div>
+        </fieldset>
+      )}
       {inspection?.error ? (
         <p className="notice" role="alert">
           {inspection.error}

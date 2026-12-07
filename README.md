@@ -70,9 +70,19 @@ For a ResNet-18 experiment from scratch, select **ResNet-18 → Starting weights
 
 ## Train an object detector
 
-In an object detection project, open **Training → Training settings → Starting weights**. The default starts from Torchvision's COCO-trained Faster R-CNN ResNet-50 FPN. Choose **Import a local weights file…** to use a compatible PyTorch state dictionary for the same detector. ModelFabric checks the file before training, saves a project copy and replaces the box predictor so it learns your class names and bounding boxes. Background is handled automatically.
+In an object detection project, open **Training → Training settings**. Under **Architecture**, choose Faster R-CNN with ResNet-50 FPN (default) or the lighter MobileNetV3 Large FPN. Both use Torchvision COCO weights and the same 640 × 640 input. Under **Starting weights**, choose **Import a local weights file…** to use a compatible PyTorch state dictionary for the selected detector. ModelFabric checks the file before training, saves a project copy and replaces the box predictor so it learns your class names and bounding boxes. Background is handled automatically.
 
-Choose **Random initialization** to train the entire detector, including its ResNet-50 backbone, from scratch. This works offline after installation, even with an empty weights cache.
+Choose **Random initialization** to train the entire detector, including its backbone, from scratch. This works offline after installation, even with an empty weights cache.
+
+To fine-tune an existing detector, select its experiment and choose **Start from this run**. The new experiment starts from its best weights and confidence threshold. Matching class names in the same order preserve the trained class and box predictor. If you append a class, confirm the replacement predictor before starting training.
+
+Under **Layers to train**, choose **Full network** to fine-tune the detector or **Class and box predictor only** to update just the final class scores and box coordinates. Each experiment keeps its own weights, dataset snapshot and history.
+
+Choose **Starting weights → Import a ModelFabric ZIP…** to restore an exported detector. **Try an image** is available immediately and uses the classes and confidence threshold from the archive. You can then train the imported model on the current project.
+
+Choose **Custom Faster R-CNN** to edit a detector from scratch. Adjust the convolution and pooling blocks, anchor sizes in pixels, ROI pooling size and box head width. The editor checks the feature map dimensions and parameter count. **Save project template** keeps the settings for future runs. Each experiment and its exported ZIP retain the exact architecture revision used for training.
+
+Open **Compare experiments** after training two detectors on the same dataset version. Compare validation mAP, missed objects, false detections and inference time. Select a validation image to see both predictions alongside their annotations. For error counts, ModelFabric applies the higher saved confidence threshold to both runs, since older result files omit boxes below their original threshold.
 
 After training, open **Review results → Try an image** and choose a photo. The overlay shows the predicted classes. Expand **Box coordinates** to see each box's confidence and its left, top, right and bottom edges in pixels on the original photo.
 
@@ -91,6 +101,8 @@ Classification ONNX input is a normalized RGB tensor of shape 1×3×224×224. De
 ## Acceptance check
 
 Run `.\.venv\Scripts\python tests\detector_track.py C:\path\to\fasterrcnn_resnet50_fpn_coco-258fb6c6.pth` with the official Torchvision Faster R-CNN weights. The check imports the file, trains on two project classes, verifies coordinates on a wide photo, then trains a second detector from scratch offline and compares PyTorch and ONNX Runtime on frames with and without detections.
+
+Run `.\.venv\Scripts\python tests\detector_reuse.py` to verify checkpoint reuse and predictor-only updates. Run `.\.venv\Scripts\python tests\detector_models.py` to train and export all three detectors, compare two experiments and restore predictions from the exported ZIP files.
 
 Run `.\.venv\Scripts\python tests\custom_architecture.py` to train on horizontal and vertical stripes, check layer shapes and revisions, and compare a restored ZIP with ONNX Runtime in fresh storage.
 
